@@ -29,6 +29,20 @@ namespace Claymores.Client.Patches
         public bool LengthValid = true;
         public readonly List<GameObject> ExtraPegs = new List<GameObject>();
         public readonly List<TripwireProceduralMesh> ExtraLines = new List<TripwireProceduralMesh>();
+        /// <summary>The preview line's own shape, for when the shared preview is used for a vanilla grenade again.</summary>
+        internal LineMeshes.Shape VanillaLine = new LineMeshes.Shape { Width = 1f, SegmentLength = 1f };
+
+        /// <summary>Wire thickness of the preview lines: the configured one for a claymore, the original otherwise.</summary>
+        public void SetLineWidth(TripwireVisualPlacer placer, bool claymore)
+        {
+            if (claymore) LineMeshes.SetWidth(placer._line, LineMeshes.ClaymoreWidthScale);
+            else VanillaLine.Restore(placer._line);
+            // The extra lines only ever draw a claymore's wires.
+            foreach (var line in ExtraLines)
+            {
+                LineMeshes.SetWidth(line, LineMeshes.ClaymoreWidthScale);
+            }
+        }
         public readonly List<PreviewMaterialSetter> ExtraSetters = new List<PreviewMaterialSetter>();
         public readonly List<Transform> ExtraPivots = new List<Transform>();
 
@@ -130,6 +144,7 @@ namespace Claymores.Client.Patches
             {
                 if (!claymore) return;
                 state = __instance.gameObject.AddComponent<ClaymorePlacerState>();
+                state.VanillaLine = LineMeshes.Shape.Of(__instance._line);
             }
 
             state.Active = claymore;
@@ -142,6 +157,7 @@ namespace Claymores.Client.Patches
             {
                 state.EnsureExtras(__instance, TripLineFan.Angles(ClaymoreSettings.Current).Count - 1);
             }
+            state.SetLineWidth(__instance, claymore);
         }
 
         private static bool InitFirstPointPrefix(TripwireVisualPlacer __instance)
@@ -257,7 +273,7 @@ namespace Claymores.Client.Patches
             bool laser = settings.Trigger.IsLaser;
             // Same geometry as the placed claymore: wires from peg to fuse, lasers level from the front face.
             Vector3 lineStart = laser ? TripLineFan.LaserOrigin(claymore, state.Facing) : claymorePivot.position;
-            LineMeshes.Rebuild(__instance._line, laser ? TripLineFan.LaserEnd(main) : __instance._firstTripwirePivot.position,
+            LineMeshes.Rebuild(__instance._line, laser ? TripLineFan.LaserEnd(main) : TripLineFan.WireEnd(lineStart, main, settings.Trigger.TriggerRange),
                 lineStart, forceRotate: false);
 
             for (int i = 1; i < lines.Count && i - 1 < state.ExtraLines.Count; i++)
@@ -267,7 +283,7 @@ namespace Claymores.Client.Patches
                 Transform peg = state.ExtraPegs[extra].transform;
                 peg.position = lines[i].Anchor;
                 peg.rotation = Quaternion.LookRotation(direction);
-                LineMeshes.Rebuild(state.ExtraLines[extra], laser ? TripLineFan.LaserEnd(lines[i].Anchor) : state.ExtraPivots[extra].position,
+                LineMeshes.Rebuild(state.ExtraLines[extra], laser ? TripLineFan.LaserEnd(lines[i].Anchor) : TripLineFan.WireEnd(lineStart, lines[i].Anchor, settings.Trigger.TriggerRange),
                     lineStart, forceRotate: false);
             }
 

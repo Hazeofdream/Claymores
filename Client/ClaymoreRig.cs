@@ -52,13 +52,16 @@ namespace Claymores.Client
         private readonly List<Renderer> _hiddenRenderers = new List<Renderer>();
         private readonly List<GameObject> _hiddenObjects = new List<GameObject>();
         private readonly List<LineRenderer> _lasers = new List<LineRenderer>();
-        private readonly List<(TripwireProceduralMesh line, Transform peg, Vector3 pegPivot)> _wires =
+        private readonly List<(TripwireProceduralMesh line, Transform peg, Vector3 end)> _wires =
             new List<(TripwireProceduralMesh, Transform, Vector3)>();
         private Coroutine _lifetime;
         private Coroutine _cone;
         private CapsuleCollider _lineBallistic;
         private bool _lineBallisticWasEnabled;
         private Coroutine _deploy;
+        // The vanilla line's Width, restored on cleanup: the pooled tripwire is shared with vanilla grenades.
+        private TripwireProceduralMesh _widenedLine;
+        private LineMeshes.Shape _lineShape;
 
         public static ClaymoreRig ActiveOn(TripwireSynchronizableObject tripwire)
         {
@@ -86,6 +89,7 @@ namespace Claymores.Client
             // Only the wires are drawn: no stake under the claymore, no peg at the far end of a line.
             Stakes.SetHidden(tripwire._firstStake, true);
             Stakes.SetHidden(tripwire._secondStake, true);
+            Stakes.SetHidden(tripwire._firstStakeWireEnd, true);
 
             // The vanilla line is the main (0°) line.
             if (!mainVisible)
@@ -102,7 +106,13 @@ namespace Claymores.Client
             }
             else if (tripwire._line != null)
             {
-                _wires.Add((tripwire._line, tripwire._firstStake.transform, tripwire._firstStakePivot.position));
+                // The wire ends in the ground (or a wall), not at the hidden stake: move its trip collider to match.
+                _widenedLine = tripwire._line;
+                _lineShape = LineMeshes.Shape.Of(tripwire._line);
+                LineMeshes.SetWidth(tripwire._line, LineMeshes.ClaymoreWidthScale);
+                Vector3 end = TripLineFan.WireEnd(claymorePivot.position, tripwire.FromPosition, settings.Trigger.TriggerRange);
+                _wires.Add((tripwire._line, tripwire._firstStake.transform, end));
+                FitCapsule(tripwire._collisionCollider, end, claymorePivot.position);
             }
 
             List<TripLineFan.Line> lines = TripLineFan.Compute(ClaymorePosition, Facing, settings);
@@ -163,9 +173,8 @@ namespace Claymores.Client
             peg.transform.SetPositionAndRotation(line.Anchor, Quaternion.LookRotation(direction));
             _spawned.Add(peg);
             Stakes.SetHidden(peg, true);
-            Transform pegPivot = Patches.PlacerPatches.FindCounterpart(tripwire._firstStake.transform, tripwire._firstStakePivot, peg.transform);
             // Wires run from their peg to the fuse; lasers run level from the claymore's front face.
-            Vector3 from = laser ? TripLineFan.LaserEnd(line.Anchor) : pegPivot.position;
+            Vector3 from = laser ? TripLineFan.LaserEnd(line.Anchor) : TripLineFan.WireEnd(claymorePivot.position, line.Anchor, ClaymoreSettings.Current.Trigger.TriggerRange);
             Vector3 to = laser ? TripLineFan.LaserOrigin(ClaymorePosition, Facing) : claymorePivot.position;
 
             if (laser)
@@ -179,6 +188,7 @@ namespace Claymores.Client
                 lineObject.name = "ClaymoreLine_" + index;
                 _spawned.Add(lineObject);
                 var mesh = lineObject.GetComponent<TripwireProceduralMesh>();
+                LineMeshes.SetWidth(mesh, LineMeshes.ClaymoreWidthScale);
                 mesh.Initialize(isVisualPlacer: false);
                 LineMeshes.Rebuild(mesh, from, to, forceRotate: true);
                 lineObject.SetActive(true);
@@ -189,13 +199,8 @@ namespace Claymores.Client
             GameObject collision = Instantiate(tripwire._collisionCollider.gameObject, tripwire._collisionCollider.transform.parent);
             collision.name = "ClaymoreTrip_" + index;
             _spawned.Add(collision);
-            Vector3 middle = (from + to) / 2f;
-            float length = Vector3.Distance(from, to);
-            Quaternion rotation = Quaternion.FromToRotation(Vector3.right, to - from);
             var capsule = collision.GetComponent<CapsuleCollider>();
-            capsule.center = Vector3.zero;
-            capsule.height = length;
-            collision.transform.SetPositionAndRotation(middle, rotation);
+            FitCapsule(capsule, from, to);
             // Shooting a trip line does nothing: its bullet collider is switched off, so shots pass through.
             foreach (var ballistic in collision.GetComponentsInChildren<BallisticCollider>(true))
             {
@@ -206,6 +211,15 @@ namespace Claymores.Client
             }
 
             collision.SetActive(true);
+        }
+
+        /// <summary>Lays a trip capsule along a line, the way the vanilla tripwire lays its own.</summary>
+        private static void FitCapsule(CapsuleCollider capsule, Vector3 from, Vector3 to)
+        {
+            if (capsule == null) return;
+            capsule.center = Vector3.zero;
+            capsule.height = Vector3.Distance(from, to);
+            capsule.transform.SetPositionAndRotation((from + to) / 2f, Quaternion.FromToRotation(Vector3.right, to - from));
         }
 
         /// <summary>Puts the interaction sphere around the claymore's body, so looking at it offers the actions.</summary>
@@ -286,7 +300,7 @@ namespace Claymores.Client
 
                     if (TryTrigger())
                     {
-                        Plugin.Log.LogInfo($"Claymore set off by {player.Profile?.Nickname ?? "a player"} entering its laser cone");
+                        Plugin.LogDebug($"Claymore set off by {player.Profile?.Nickname ?? "a player"} entering its laser cone");
                     }
                     _cone = null;
                     yield break;
@@ -415,7 +429,7 @@ namespace Claymores.Client
                 float k = Mathf.SmoothStep(0f, 1f, t / unspool);
                 foreach (var wire in _wires)
                 {
-                    LineMeshes.Rebuild(wire.line, fuse, Vector3.Lerp(fuse, wire.pegPivot, Mathf.Max(k, 0.02f)), forceRotate: true);
+                    LineMeshes.Rebuild(wire.line, fuse, Vector3.Lerp(fuse, wire.end, Mathf.Max(k, 0.02f)), forceRotate: true);
                 }
 
                 for (int i = 0; i < _lasers.Count; i++)
@@ -431,7 +445,7 @@ namespace Claymores.Client
             for (int i = 0; i < _wires.Count; i++)
             {
                 var wire = _wires[i];
-                LineMeshes.Rebuild(wire.line, wire.pegPivot, fuse, forceRotate: true);
+                LineMeshes.Rebuild(wire.line, wire.end, fuse, forceRotate: true);
             }
 
             for (int i = 0; i < _lasers.Count; i++)
@@ -500,6 +514,7 @@ namespace Claymores.Client
                 LineMeshes.Invalidate(_tripwire._line);
                 Stakes.SetHidden(_tripwire._firstStake, false);
                 Stakes.SetHidden(_tripwire._secondStake, false);
+                Stakes.SetHidden(_tripwire._firstStakeWireEnd, false);
             }
             _deploy = null;
             _lifetime = null;
@@ -528,6 +543,12 @@ namespace Claymores.Client
             foreach (var go in _hiddenObjects)
             {
                 if (go != null) go.SetActive(true);
+            }
+
+            if (_widenedLine != null)
+            {
+                _lineShape.Restore(_widenedLine);
+                _widenedLine = null;
             }
 
             _spawned.Clear();

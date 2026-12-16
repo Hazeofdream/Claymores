@@ -10,6 +10,7 @@ using EFT.Communications;
 using EFT.InventoryLogic;
 using EFT.InventoryLogic.Operations;
 using EFT.SynchronizableObjects;
+using EFT.UI;
 using AnimationSystem;
 using HarmonyLib;
 using UnityEngine;
@@ -49,6 +50,8 @@ namespace Claymores.Client.Patches
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantIdleStartPrefix)));
             harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.ChangeFireMode)),
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantChangeFireModePrefix)));
+            harmony.Patch(AccessTools.Method(typeof(AmmoCountPanel), nameof(AmmoCountPanel.ShowFireMode)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(ShowFireModePrefix)));
 
             harmony.Patch(AccessTools.Method(typeof(InventoryPlantOperation), "ExecuteInternal"),
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(ExecuteInternalPrefix)));
@@ -88,7 +91,66 @@ namespace Claymores.Client.Patches
             if (controller != null && ClaymoreIds.IsClaymore(controller.Item))
             {
                 HandsPose.HideKit(controller.ControllerGameObject);
+                if (controller._player != null && controller._player.IsYourPlayer)
+                {
+                    Plugin.Instance.StartCoroutine(HurryIntoPlacement(controller));
+                }
             }
+        }
+
+        // Seconds after the draw starts by which each step towards placement must have happened. The vanilla
+        // steps wait on the F-1's animation events (draw complete, idle reached), about 4 s in all; the carry's
+        // own draw is over long before that, and the F-1 animations underneath are never seen.
+        private const float DrawDoneBy = 1.2f;
+        private const float IdleBy = 1.3f;
+        private const float PlacementOpenBy = 1.8f;
+
+        /// <summary>Your own claymore: moves the draw on into placement mode on a fixed schedule, about 2 s in all.</summary>
+        private static IEnumerator HurryIntoPlacement(Player.GrenadeHandsController controller)
+        {
+            float start = Time.time;
+            bool Alive() => controller != null && !controller.Destroyed && controller._player != null &&
+                            controller._player.HandsController == controller;
+
+            while (Alive() && controller.CurrentOperation is Player.GrenadeHandsController.SpawnOperation && Time.time - start < DrawDoneBy)
+                yield return null;
+            if (!Alive()) yield break;
+            if (controller.CurrentOperation is Player.GrenadeHandsController.SpawnOperation spawn)
+            {
+                spawn.FastForward();
+            }
+
+            // Idling switches to plant mode on its idle event (IdleStartPostfix).
+            while (Alive() && controller.CurrentOperation is HandsIdling && Time.time - start < IdleBy)
+                yield return null;
+            if (!Alive()) yield break;
+            if (controller.CurrentOperation is HandsIdling idling)
+            {
+                idling.OnIdleStartAction();
+            }
+
+            while (Alive() && controller.CurrentOperation is HandsPlantOperation entering &&
+                   entering.PlantOperationState == HandsPlantOperation.EPlantOperationState.StateIn && Time.time - start < PlacementOpenBy)
+                yield return null;
+            if (!Alive()) yield break;
+            if (controller.CurrentOperation is HandsPlantOperation plant && plant.PlantOperationState == HandsPlantOperation.EPlantOperationState.StateIn)
+            {
+                plant.OnIdleStartAction();
+            }
+        }
+
+        /// <summary>The fire-mode popup (bottom right): "Claymore" instead of "Tripwire" while holding one.</summary>
+        private static bool ShowFireModePrefix(AmmoCountPanel __instance, Weapon.EFireMode fireMode)
+        {
+            if (fireMode != Weapon.EFireMode.greanadePlanting || !Singleton<GameWorld>.Instantiated) return true;
+            Player player = Singleton<GameWorld>.Instance.MainPlayer;
+            if (player == null || !(player.HandsController is Player.GrenadeHandsController hands) || !ClaymoreIds.IsClaymore(hands.Item))
+            {
+                return true;
+            }
+
+            __instance.Show("Claymore");
+            return false;
         }
 
         private static void IdleStartPostfix(HandsIdling __instance)

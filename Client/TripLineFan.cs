@@ -34,6 +34,38 @@ namespace Claymores.Client
         /// <summary>Where a laser ends: above its anchor at the same height it left the claymore, so it runs level.</summary>
         public static Vector3 LaserEnd(Vector3 anchor) => anchor + Vector3.up * LaserHeight;
 
+        // Wire mode: how far a wire's end goes into the ground or a wall, so it looks driven in, not resting on it.
+        private const float GroundSink = 0.03f;
+        private const float WallSink = 0.01f;
+        // A wall counts as the line's end when the wire meets it within the line's range plus this (lines stop
+        // WallClearance short of walls, and the fuse sits a little behind the claymore's centre).
+        private const float WallReachMargin = 0.1f;
+
+        /// <summary>
+        /// Wire mode: where a wire from the fuse towards its anchor ends. Tied into the first wall the wire meets within
+        /// the trip range (where it meets it, at the fuse's height), otherwise driven into the ground at the anchor.
+        /// The wall is looked for at the wire's own height and over the whole range: the anchor stops short of the
+        /// first thing found lower down (a skirting board, a pillar's base plate), which may stand in front of it.
+        /// </summary>
+        public static Vector3 WireEnd(Vector3 fuse, Vector3 anchor, float range)
+        {
+            Vector3 toAnchor = anchor - fuse;
+            Vector3 flat = new Vector3(toAnchor.x, 0f, toAnchor.z);
+            float flatDistance = flat.magnitude;
+            Vector3 groundEnd = anchor + Vector3.down * GroundSink;
+            if (flatDistance < 0.05f) return groundEnd;
+
+            Vector3 direction = flat / flatDistance;
+            float reach = Mathf.Max(flatDistance, range) + WallClearance + WallReachMargin;
+            if (Physics.Raycast(fuse, direction, out RaycastHit wall, reach, LayersMaskController.TripwireCheckLayerMaskNoPlayer,
+                    QueryTriggerInteraction.Ignore) && Mathf.Abs(wall.normal.y) < 0.5f)
+            {
+                return wall.point + direction * WallSink;
+            }
+
+            return groundEnd;
+        }
+
         public struct Line
         {
             public float Angle;

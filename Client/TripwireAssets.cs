@@ -57,7 +57,7 @@ namespace Claymores.Client
             if (processor != null && processor.TripwireManager == null)
             {
                 processor.TripwireManager = new TripwireManager(world);
-                Plugin.Log.LogInfo("Claymores: created a tripwire manager for this world");
+                Plugin.LogDebug("Claymores: created a tripwire manager for this world");
             }
         }
 
@@ -94,7 +94,7 @@ namespace Claymores.Client
             try
             {
                 await job;
-                Plugin.Log.LogInfo(Ready ? "Tripwire pool ready for claymores" : "Tripwire pool was not created");
+                Plugin.LogDebug(Ready ? "Tripwire pool ready for claymores" : "Tripwire pool was not created");
             }
             catch (Exception ex)
             {

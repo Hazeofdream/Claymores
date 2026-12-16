@@ -21,7 +21,7 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "Claymores";
     public string Author { get; init; } = "Haze_of_dream";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.0.0");
+    public SemanticVersioning.Version Version { get; init; } = new("1.0.1");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
     public List<string>? Incompatibilities { get; init; }
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
@@ -72,8 +72,11 @@ public class ClaymoresMod(
         CreateClaymore(config);
         AddToTrader(config.Item);
 
-        logger.Info($"[Claymores] MON-50 claymore ready: trigger {config.Trigger.TriggerRange} m ({config.Trigger.Mode}), " +
-                    $"fuse {config.Trigger.FuseTimeSeconds} s, radius {config.Explosion.Radius} m, {config.Explosion.ShrapnelCount} fragments");
+        if (config.Debug)
+        {
+            logger.Info($"[Claymores] MON-50 claymore ready: trigger {config.Trigger.TriggerRange} m ({config.Trigger.Mode}), " +
+                        $"fuse {config.Trigger.FuseTimeSeconds} s, radius {config.Explosion.Radius} m, {config.Explosion.ShrapnelCount} fragments");
+        }
         return Task.CompletedTask;
     }
 
@@ -82,8 +85,9 @@ public class ClaymoresMod(
 
     /// <summary>
     /// Reads config.json from the mod folder. The mod does not ship one, so an update never replaces the user's:
-    /// it is written from the defaults in <see cref="ClaymoreConfig"/> the first time the server starts, and never
-    /// written to after that. Settings added by later versions use their defaults until added to the file.
+    /// it is written from the defaults in <see cref="ClaymoreConfig"/> the first time the server starts. Settings
+    /// added by later versions are added to the existing file with their defaults; values already in it are
+    /// never changed.
     /// </summary>
     private ClaymoreConfig LoadConfig(Assembly assembly)
     {
@@ -99,9 +103,8 @@ public class ClaymoresMod(
                 return defaults;
             }
 
-            var config = modHelper.GetJsonDataFromFile<ClaymoreConfig>(modPath, ConfigFileName) ?? new ClaymoreConfig();
-            ReportMissingSettings(configPath);
-            return config;
+            AddMissingSettings(configPath);
+            return modHelper.GetJsonDataFromFile<ClaymoreConfig>(modPath, ConfigFileName) ?? new ClaymoreConfig();
         }
         catch (Exception ex)
         {
@@ -110,8 +113,11 @@ public class ClaymoresMod(
         }
     }
 
-    /// <summary>Logs settings the user's config.json does not have (added by a later version): they use defaults.</summary>
-    private void ReportMissingSettings(string configPath)
+    /// <summary>
+    /// Adds the settings the user's config.json does not have yet (added by a later version) with their default
+    /// values, keeping everything already in the file as it is.
+    /// </summary>
+    private void AddMissingSettings(string configPath)
     {
         try
         {
@@ -119,29 +125,33 @@ public class ClaymoresMod(
             var defaults = JsonSerializer.SerializeToNode(new ClaymoreConfig()) as JsonObject;
             if (user == null || defaults == null) return;
 
-            var missing = new List<string>();
-            foreach (var (section, sectionDefaults) in defaults)
+            var added = new List<string>();
+            foreach (var (key, value) in defaults)
             {
-                var userSection = FindKey(user, section) as JsonObject;
-                if (sectionDefaults is not JsonObject settings) continue;
-                foreach (var (key, value) in settings)
+                var existing = FindKey(user, key);
+                if (existing == null)
                 {
-                    if (userSection == null || FindKey(userSection, key) == null)
-                    {
-                        missing.Add($"{section}.{key} = {value?.ToJsonString() ?? "null"}");
-                    }
+                    user[key] = value?.DeepClone();
+                    added.Add(value is JsonObject ? $"{key} (section)" : $"{key} = {value?.ToJsonString() ?? "null"}");
+                    continue;
+                }
+
+                if (value is not JsonObject section || existing is not JsonObject userSection) continue;
+                foreach (var (setting, settingDefault) in section)
+                {
+                    if (FindKey(userSection, setting) != null) continue;
+                    userSection[setting] = settingDefault?.DeepClone();
+                    added.Add($"{key}.{setting} = {settingDefault?.ToJsonString() ?? "null"}");
                 }
             }
 
-            if (missing.Count > 0)
-            {
-                logger.Info($"[Claymores] {ConfigFileName} does not set {string.Join(", ", missing)}: using these defaults. " +
-                            $"Add them to {ConfigFileName} to change them, or delete it to have it recreated with every setting.");
-            }
+            if (added.Count == 0) return;
+            File.WriteAllText(configPath, user.ToJsonString(ConfigWriteOptions));
+            logger.Info($"[Claymores] Added new settings to {ConfigFileName} with their defaults: {string.Join(", ", added)}");
         }
         catch (Exception ex)
         {
-            logger.Warning($"[Claymores] Could not check {ConfigFileName} for new settings: {ex.Message}");
+            logger.Warning($"[Claymores] Could not add new settings to {ConfigFileName}: {ex.Message}");
         }
     }
 

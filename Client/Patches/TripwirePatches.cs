@@ -159,7 +159,7 @@ namespace Claymores.Client.Patches
                 {
                     if (rig.TryTrigger())
                     {
-                        Plugin.Log.LogInfo($"Claymore set off by an explosion {Vector3.Distance(explosionPosition, rig.BodyCenter):0.0} m away");
+                        Plugin.LogDebug($"Claymore set off by an explosion {Vector3.Distance(explosionPosition, rig.BodyCenter):0.0} m away");
                     }
                 }
             }
@@ -173,10 +173,17 @@ namespace Claymores.Client.Patches
             }
         }
 
-        private static bool CollisionEnterPrefix(BaseTripwire __instance)
+        /// <summary>
+        /// A collider entering a trip line. The vanilla check counts any solid collider on the world layers, but a
+        /// claymore's wires end in the ground or a wall and its main line touches its own body, and with no arming
+        /// delay those overlaps would set it off as it is placed: only people trip a claymore.
+        /// </summary>
+        private static bool CollisionEnterPrefix(BaseTripwire __instance, Collider colliderComponent)
         {
             var rig = ClaymoreRig.ActiveOn(__instance._tripwireSyncObject);
-            return rig == null || rig.Armed;
+            if (rig == null) return true;
+            if (!rig.Armed || colliderComponent == null || !Comfort.Common.Singleton<GameWorld>.Instantiated) return false;
+            return Comfort.Common.Singleton<GameWorld>.Instance.GetPlayerByCollider(colliderComponent) != null;
         }
     }
 }

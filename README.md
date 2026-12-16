@@ -31,7 +31,7 @@ The grenade hotkey never draws a claymore.
 
 ## Server config (`SPT_Runtime\user\mods\Claymores\config.json`)
 
-The mod does not ship this file. The server creates it with the defaults below the first time it starts, and never writes to it after that, so updating the mod keeps your settings. If an update adds settings your file does not have, they use their defaults and the server log lists them; add them to the file to change them, or delete the file to have it recreated with every setting.
+The mod does not ship this file. The server creates it with the defaults below the first time it starts, and after that only adds settings introduced by later versions (with their defaults, listed in the server log). Values already in the file are never changed, so updating the mod keeps your settings. Delete the file to have it recreated with the defaults.
 
 The server sends these settings to the client plugin when the game starts, so every player uses the same values. Restart the server and the game after changing it.
 

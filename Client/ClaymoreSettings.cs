@@ -19,11 +19,12 @@ namespace Claymores.Client
             public int TripLineCount = 3;
             public float TripLineSpreadDegrees = 50f;
             public float ArmingDelaySeconds;
-            public float FuseTimeSeconds = 0.15f;
+            public float FuseTimeSeconds = 0.01f;
             public float LifetimeSeconds;
-            public float LaserOpacity = 0.12f;
+            public float LaserOpacity = 0.03f;
             public string LaserColor = "#FF2A2A";
             public float LaserWidth = 0.003f;
+            public float WireWidth = 0.002f;
             public bool CanBeDisarmed = true;
             public bool CanBePickedUp = true;
             public bool CanBeShot = true;
@@ -71,7 +72,7 @@ namespace Claymores.Client
 
                 Current = JsonConvert.DeserializeObject<ClaymoreSettings>(json) ?? new ClaymoreSettings();
                 Current.Sanitize();
-                Plugin.Log.LogInfo($"Claymore config: {Current.Trigger.Mode}, range {Current.Trigger.TriggerRange} m, " +
+                Plugin.LogDebug($"Claymore config: {Current.Trigger.Mode}, range {Current.Trigger.TriggerRange} m, " +
                                    $"{TripLineFan.LineCount(Current)} line(s), fuse {Current.Trigger.FuseTimeSeconds} s, radius {Current.Explosion.Radius} m, " +
                                    $"{Current.Explosion.ShrapnelCount} fragments");
             }
@@ -93,6 +94,7 @@ namespace Claymores.Client
             Trigger.LifetimeSeconds = Mathf.Max(0f, Trigger.LifetimeSeconds);
             Trigger.LaserOpacity = Mathf.Clamp01(Trigger.LaserOpacity);
             Trigger.LaserWidth = Mathf.Clamp(Trigger.LaserWidth, 0.0005f, 0.05f);
+            Trigger.WireWidth = Mathf.Clamp(Trigger.WireWidth, 0.0001f, 0.025f);
             Trigger.ExplosionTriggerRadius = Mathf.Clamp(Trigger.ExplosionTriggerRadius, 0f, 30f);
             Explosion.ConeAngleDegrees = Mathf.Clamp(Explosion.ConeAngleDegrees, 1f, 180f);
             Explosion.ConeHeightDegrees = Mathf.Clamp(Explosion.ConeHeightDegrees, 1f, 90f);

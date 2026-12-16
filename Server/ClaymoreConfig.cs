@@ -6,6 +6,9 @@ namespace Claymores.Server;
 /// </summary>
 public record ClaymoreConfig
 {
+    /// <summary>Log a summary of the settings when the server starts.</summary>
+    public bool Debug { get; init; } = false;
+
     public TriggerSettings Trigger { get; init; } = new();
     public ExplosionSettings Explosion { get; init; } = new();
     public ItemSettings Item { get; init; } = new();
@@ -14,7 +17,7 @@ public record ClaymoreConfig
 public record TriggerSettings
 {
     /// <summary>"Wire" uses the tripwire kit's wire; "Laser" draws two nearly translucent beams instead, and anyone standing in the wedge between them (within TriggerRange, in sight of the claymore) sets it off too.</summary>
-    public string Mode { get; init; } = "Laser";
+    public string Mode { get; init; } = "Wire";
 
     /// <summary>Prong range: length of every trip line (prong) from the claymore, in metres (0.5 to 25).</summary>
     public double TriggerRange { get; init; } = 3.5;
@@ -42,6 +45,9 @@ public record TriggerSettings
 
     /// <summary>Laser mode only: beam width in metres.</summary>
     public double LaserWidth { get; init; } = 0.003;
+
+    /// <summary>Wire mode only: wire thickness in metres (0.0001 to 0.025; the tripwire kit's wire is 0.005). The wire is drawn opaque, so it looks thicker than a laser of the same width.</summary>
+    public double WireWidth { get; init; } = 0.002;
 
     /// <summary>Whether anyone can disarm a planted claymore (it drops as loot, like a disarmed tripwire).</summary>
     public bool CanBeDisarmed { get; init; } = true;

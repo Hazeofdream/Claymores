@@ -21,12 +21,11 @@
     <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 4.1.6</SPTPath>
     <Deploy Condition="'$(Deploy)' == ''">false</Deploy>
     <SkipBundle Condition="'$(SkipBundle)' == ''">false</SkipBundle>
-    <Version Condition="'$(Version)' == ''">1.0.0</Version>
     <Python Condition="'$(Python)' == ''">python</Python>
 
     <RepoDir>$(MSBuildThisFileDirectory)</RepoDir>
     <DistDir>$(RepoDir)dist\</DistDir>
-    <PackageFile>$(RepoDir)Claymores-$(Version).zip</PackageFile>
+    <PackageFile>$(RepoDir)Claymores.zip</PackageFile>
     <BundleFile>$(RepoDir)bundles\claymores\claymore_mon50_container.bundle</BundleFile>
     <BundleTools>$(RepoDir)tools\bundle-build\</BundleTools>
 

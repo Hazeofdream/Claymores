@@ -641,7 +641,7 @@ namespace Claymores.Client
                 Thumb = ThumbChain(thumb),
             };
             Axes[palm] = axes;
-            Plugin.Log.LogInfo($"Two-handed carry: {palm.name} fingers {localFingers:F2}, palm {localPalm:F2}, " +
+            Plugin.LogDebug($"Two-handed carry: {palm.name} fingers {localFingers:F2}, palm {localPalm:F2}, " +
                                $"scale {palm.lossyScale:F2}, thumb joints {axes.Thumb?.Length ?? 0}");
             return true;
         }

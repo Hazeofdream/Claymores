@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace Claymores.Client
 {
-    [BepInPlugin("com.claymores.mon50.client", "Claymores", "1.0.0")]
+    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.1")]
     [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
     public class Plugin : BaseUnityPlugin
     {
@@ -24,6 +24,13 @@ namespace Claymores.Client
         internal static ConfigEntry<Vector3> HandRotation;
         internal static ConfigEntry<Vector3> PlacePosition;
         internal static ConfigEntry<float> CarryBobbing;
+        internal static ConfigEntry<bool> DebugLogging;
+
+        /// <summary>Informational log line, written only with Debug > Verbose logging on. Warnings and errors always are.</summary>
+        internal static void LogDebug(string message)
+        {
+            if (DebugLogging != null && DebugLogging.Value) Log.LogInfo(message);
+        }
 
         private void Awake()
         {
@@ -56,6 +63,9 @@ namespace Claymores.Client
             CarryBobbing = Config.Bind("Two-handed carry", "View bob", 1f,
                 new ConfigDescription("Strength of the walking bob and look sway while carrying (0 turns it off).",
                     new AcceptableValueRange<float>(0f, 2f)));
+
+            DebugLogging = Config.Bind("Debug", "Verbose logging", false,
+                "Write informational messages (settings received, tripwire pool set up, what set a claymore off) to the log.");
 
             ClaymoreSettings.Load();
 
