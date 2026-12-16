@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Claymores.Server</RootNamespace>
+    <AssemblyName>Claymores</AssemblyName>
+    <Version>1.0.0</Version>
+    <OutputType>Library</OutputType>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+
+    <ModFolderName>Claymores</ModFolderName>
+    <RepoDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..'))\</RepoDir>
+    <DistDir>$(RepoDir)dist\</DistDir>
+    <DistModDir>$(DistDir)SPT_Runtime\user\mods\$(ModFolderName)\</DistModDir>
+
+    <!-- Set -p:DeployToGame=true to also copy into a local install. -->
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 4.1.6</SPTPath>
+    <DeployToGame Condition="'$(DeployToGame)' == ''">false</DeployToGame>
+      <!-- Always AnyCPU: the SPT server and the game are 64-bit, and an x86 solution platform must not leak in. -->
+    <Platforms>AnyCPU</Platforms>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SPTushonka.Common" Version="4.1.6" />
+    <PackageReference Include="SPTushonka.DI" Version="4.1.6" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="4.1.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- No config.json: the mod writes one on first start, so updates never replace the user's. -->
+    <ModContent Include="bundles.json" />
+    <ModBundles Include="$(RepoDir)bundles\**\*.bundle" />
+  </ItemGroup>
+
+  <Target Name="StageMod" AfterTargets="Build">
+    <RemoveDir Directories="$(DistDir)SPT_Runtime" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DistModDir)" />
+    <Copy SourceFiles="@(ModContent)" DestinationFolder="$(DistModDir)" />
+    <Copy SourceFiles="@(ModBundles)" DestinationFiles="@(ModBundles->'$(DistModDir)bundles\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Message Importance="high" Text="Staged $(DistModDir)" />
+  </Target>
+
+  <Target Name="DeployMod" AfterTargets="StageMod" Condition="'$(DeployToGame)' == 'true'">
+    <ItemGroup>
+      <_Staged Include="$(DistModDir)**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_Staged)" DestinationFiles="@(_Staged->'$(SPTPath)\SPT_Runtime\user\mods\$(ModFolderName)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Message Importance="high" Text="Deployed to $(SPTPath)\SPT_Runtime\user\mods\$(ModFolderName)" />
+  </Target>
+
+</Project>

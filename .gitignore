@@ -1,0 +1,7 @@
+bin/
+obj/
+dist/
+.vs/
+Backup/
+Claymores-1.0.0.zip
+tools/bundle-build/__pycache__/build_claymore_bundle.cpython-313.pyc

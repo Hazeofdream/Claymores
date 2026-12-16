@@ -1,0 +1,23 @@
+{
+    "manifest": [
+        {
+            "key": "claymores/claymore_mon50_container.bundle",
+            "dependencyKeys": [
+                "assets/content/audio/weapons/generic",
+                "assets/content/audio/weapons/rgd.bundle",
+                "assets/content/weapons/additional_hands/client_assets.bundle",
+                "assets/content/weapons/animations/simple_animations.bundle",
+                "assets/content/weapons/animations/spirit_animations.bundle",
+                "assets/content/weapons/f1/client_assets.bundle",
+                "assets/content/weapons/f1/textures/client_assets.bundle",
+                "assets/content/weapons/rgd5/client_assets.bundle",
+                "assets/content/weapons/rgd5/materials/rgd_5_textures.bundle",
+                "assets/content/weapons/rgd5/textures/client_assets.bundle",
+                "assets/content/weapons/weapon_root_anim_fix.bundle",
+                "assets/commonassets/physics/physicsmaterials.bundle",
+                "cubemaps",
+                "shaders"
+            ]
+        }
+    ]
+}

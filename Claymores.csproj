@@ -1,0 +1,80 @@
+<!--
+  Builds the whole Claymores mod: rebuilds the claymore bundle from the game files, then the server mod
+  and the client plugin, and zips the staged dist\ folder.
+
+    dotnet build                          bundle + server + client -> dist\ and Claymores-<Version>.zip
+    dotnet build -p:Deploy=true           also copy into the SPT install
+    dotnet build -p:SkipBundle=true       reuse bundles\ as it is
+    dotnet build -p:SPTPath="D:\SPT"      use another install
+    dotnet build -t:Rebuild               clean everything and rebuild, bundle included
+
+  The bundle is only rebuilt when it is missing or its build scripts changed; Rebuild forces it.
+  Needs: .NET SDK 10, Python 3 with UnityPy, Pillow and numpy (only for the bundle step).
+
+  This is a plain MSBuild project (no SDK), so it compiles nothing itself and only drives the two
+  real projects.
+-->
+<Project DefaultTargets="Build">
+
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 4.1.6</SPTPath>
+    <Deploy Condition="'$(Deploy)' == ''">false</Deploy>
+    <SkipBundle Condition="'$(SkipBundle)' == ''">false</SkipBundle>
+    <Version Condition="'$(Version)' == ''">1.0.0</Version>
+    <Python Condition="'$(Python)' == ''">python</Python>
+
+    <RepoDir>$(MSBuildThisFileDirectory)</RepoDir>
+    <DistDir>$(RepoDir)dist\</DistDir>
+    <PackageFile>$(RepoDir)Claymores-$(Version).zip</PackageFile>
+    <BundleFile>$(RepoDir)bundles\claymores\claymore_mon50_container.bundle</BundleFile>
+    <BundleTools>$(RepoDir)tools\bundle-build\</BundleTools>
+
+    <ChildProperties>Configuration=$(Configuration);SPTPath=$(SPTPath);DeployToGame=$(Deploy)</ChildProperties>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ModProject Include="Server\Claymores.Server.csproj" />
+    <ModProject Include="Client\Claymores.Client.csproj" />
+    <BundleScript Include="$(BundleTools)*.py" />
+  </ItemGroup>
+
+  <!-- dotnet build runs Restore first; restore the NuGet packages of the real projects. -->
+  <Target Name="Restore">
+    <MSBuild Projects="@(ModProject)" Targets="Restore" Properties="$(ChildProperties)" RemoveProperties="Platform;PlatformTarget" />
+  </Target>
+
+  <Target Name="BuildBundle" Condition="'$(SkipBundle)' != 'true'"
+          Inputs="@(BundleScript)" Outputs="$(BundleFile)">
+    <Message Importance="high" Text="== Building claymore bundle" />
+    <Exec Command="&quot;$(Python)&quot; -P &quot;$(BundleTools)build_claymore_bundle.py&quot; &quot;$(SPTPath)&quot; &quot;$(BundleFile)&quot;" />
+    <Exec Command="&quot;$(Python)&quot; -P &quot;$(BundleTools)verify_bundle.py&quot; &quot;$(BundleFile)&quot;" />
+  </Target>
+
+  <Target Name="BuildMods" DependsOnTargets="BuildBundle">
+    <Message Importance="high" Text="== Building server mod and client plugin" />
+    <MSBuild Projects="@(ModProject)" Targets="Build" Properties="$(ChildProperties)" RemoveProperties="Platform;PlatformTarget" />
+  </Target>
+
+  <Target Name="Package" DependsOnTargets="BuildMods">
+    <Delete Files="$(PackageFile)" />
+    <ZipDirectory SourceDirectory="$(DistDir)" DestinationFile="$(PackageFile)" Overwrite="true" />
+    <Message Importance="high" Text="== Done: $(PackageFile)" />
+  </Target>
+
+  <Target Name="Build" DependsOnTargets="Package" />
+
+  <Target Name="Clean">
+    <MSBuild Projects="@(ModProject)" Targets="Clean" Properties="$(ChildProperties)" RemoveProperties="Platform;PlatformTarget" />
+    <RemoveDir Directories="$(DistDir)" />
+    <Delete Files="$(PackageFile)" />
+  </Target>
+
+  <!-- Rebuild also forces the bundle, which Build skips while it is up to date. -->
+  <Target Name="Rebuild">
+    <CallTarget Targets="Clean" />
+    <Delete Files="$(BundleFile)" Condition="'$(SkipBundle)' != 'true'" />
+    <CallTarget Targets="Build" />
+  </Target>
+
+</Project>

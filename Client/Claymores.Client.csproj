@@ -1,0 +1,68 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>Claymores.Client</AssemblyName>
+    <RootNamespace>Claymores.Client</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <DebugType Condition=" '$(Configuration)' == 'Release' ">none</DebugType>
+    <DebugType Condition=" '$(Configuration)' == 'Debug' ">portable</DebugType>
+    <Deterministic>true</Deterministic>
+    <NoWarn>$(NoWarn);CS0618;CS0612;CS0414;CS0169;CS0649</NoWarn>
+
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 4.1.6</SPTPath>
+    <EftManaged>$(SPTPath)\EscapeFromTarkov_Data\Managed</EftManaged>
+    <BepInExCore>$(SPTPath)\BepInEx\core</BepInExCore>
+    <SptPlugins>$(SPTPath)\BepInEx\plugins\spt</SptPlugins>
+
+    <RepoDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..'))\</RepoDir>
+    <DistPluginDir>$(RepoDir)dist\BepInEx\plugins\Claymores\</DistPluginDir>
+    <!-- Set -p:DeployToGame=true to also copy into the local install. -->
+    <DeployToGame Condition="'$(DeployToGame)' == ''">false</DeployToGame>
+      <!-- Always AnyCPU: the SPT server and the game are 64-bit, and an x86 solution platform must not leak in. -->
+    <Platforms>AnyCPU</Platforms>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp"><HintPath>$(EftManaged)\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Comfort"><HintPath>$(EftManaged)\Comfort.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Comfort.Unity"><HintPath>$(EftManaged)\Comfort.Unity.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Sirenix.Serialization"><HintPath>$(EftManaged)\Sirenix.Serialization.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(EftManaged)\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ItemComponent.Types"><HintPath>$(EftManaged)\ItemComponent.Types.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CommonExtensions"><HintPath>$(EftManaged)\CommonExtensions.dll</HintPath><Private>false</Private></Reference>
+
+    <Reference Include="UnityEngine"><HintPath>$(EftManaged)\UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(EftManaged)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="AnimationSystem.Types"><HintPath>$(EftManaged)\AnimationSystem.Types.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AnimationModule"><HintPath>$(EftManaged)\UnityEngine.AnimationModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(EftManaged)\UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(EftManaged)\UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+
+    <Reference Include="BepInEx"><HintPath>$(BepInExCore)\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(BepInExCore)\0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="spt-common"><HintPath>$(SptPlugins)\spt-common.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="spt-reflection"><HintPath>$(SptPlugins)\spt-reflection.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\claymore_icon.png" LogicalName="Claymores.Client.claymore_icon.png" />
+  </ItemGroup>
+
+  <Target Name="StagePlugin" AfterTargets="Build">
+    <RemoveDir Directories="$(DistPluginDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DistPluginDir)" />
+    <Message Importance="high" Text="Staged $(DistPluginDir)" />
+  </Target>
+
+  <Target Name="DeployPlugin" AfterTargets="StagePlugin" Condition="'$(DeployToGame)' == 'true'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SPTPath)\BepInEx\plugins\Claymores" />
+    <Message Importance="high" Text="Deployed to $(SPTPath)\BepInEx\plugins\Claymores" />
+  </Target>
+
+</Project>

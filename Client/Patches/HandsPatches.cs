@@ -1,0 +1,318 @@
+using System;
+using System.Collections;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using Comfort.Common;
+using Diz.LanguageExtensions;
+using EFT;
+using EFT.Communications;
+using EFT.InventoryLogic;
+using EFT.InventoryLogic.Operations;
+using EFT.SynchronizableObjects;
+using AnimationSystem;
+using HarmonyLib;
+using UnityEngine;
+using HandsPlantOperation = EFT.Player.GrenadeHandsController.PlantTripwireOperation;
+using HandsIdling = EFT.Player.GrenadeHandsController.Idling;
+using InventoryPlantOperation = EFT.InventoryLogic.Operations.PlantTripwireOperation;
+
+namespace Claymores.Client.Patches
+{
+    /// <summary>
+    /// Hands side: a claymore is always placed, never thrown, and needs no planting kit.
+    /// Taking it in hand switches straight to the vanilla planting mode, so the first-person
+    /// model plays the vanilla ground-placement animation when the placement is confirmed.
+    /// </summary>
+    public static class HandsPatches
+    {
+        public static void Apply(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(Player.BaseGrenadeHandsController), nameof(Player.BaseGrenadeHandsController.GetPlantingKit)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(GetPlantingKitPrefix)));
+
+            harmony.Patch(AccessTools.Method(typeof(Player.GrenadeHandsController.SpawnOperation),
+                    nameof(Player.GrenadeHandsController.SpawnOperation.Start), new[] { typeof(Action) }),
+                postfix: new HarmonyMethod(typeof(HandsPatches), nameof(SpawnStartPostfix)));
+            harmony.Patch(AccessTools.Method(typeof(HandsIdling), nameof(HandsIdling.OnIdleStartAction)),
+                postfix: new HarmonyMethod(typeof(HandsPatches), nameof(IdleStartPostfix)));
+            harmony.Patch(AccessTools.Method(typeof(HandsIdling), nameof(HandsIdling.PullRingForHighThrow)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PullRingPrefix)));
+            harmony.Patch(AccessTools.Method(typeof(HandsIdling), nameof(HandsIdling.PullRingForLowThrow)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PullRingPrefix)));
+
+            harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.OnDropFinishedAction)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(DropFinishedPrefix)));
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(HandsPlantOperation), "Start", Type.EmptyTypes),
+                postfix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantStartPostfix)));
+            harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.OnIdleStartAction)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantIdleStartPrefix)));
+            harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.ChangeFireMode)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantChangeFireModePrefix)));
+
+            harmony.Patch(AccessTools.Method(typeof(InventoryPlantOperation), "ExecuteInternal"),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(ExecuteInternalPrefix)));
+            harmony.Patch(AccessTools.Method(typeof(PlantTripwireOperationDescriptor), nameof(PlantTripwireOperationDescriptor.ToInventoryOperation)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(DescriptorPrefix)));
+
+            // The grenade hotkey picks a random reachable grenade; never let it pick a claymore.
+            MethodInfo filter = AccessTools.GetDeclaredMethods(typeof(PlayerInputTranslator))
+                .FirstOrDefault(m => m.ReturnType == typeof(bool) && m.GetParameters().Length == 1 &&
+                                     m.GetParameters()[0].ParameterType == typeof(ThrowWeap));
+            if (filter != null)
+            {
+                harmony.Patch(filter, postfix: new HarmonyMethod(typeof(HandsPatches), nameof(GrenadeHotkeyFilterPostfix)));
+            }
+            else
+            {
+                Plugin.Log.LogWarning("Grenade hotkey filter not found; the grenade key may draw a claymore");
+            }
+        }
+
+        private static bool GetPlantingKitPrefix(Player.BaseGrenadeHandsController __instance, out PlantingKit plantingKit, ref bool __result)
+        {
+            plantingKit = null;
+            if (!ClaymoreIds.IsClaymore(__instance.Item))
+            {
+                return true;
+            }
+
+            __result = true;
+            return false;
+        }
+
+        /// <summary>Drawing a claymore (any player): hide the F-1's tripwire kit props before they show.</summary>
+        private static void SpawnStartPostfix(Player.GrenadeHandsController.SpawnOperation __instance)
+        {
+            var controller = __instance.Controller;
+            if (controller != null && ClaymoreIds.IsClaymore(controller.Item))
+            {
+                HandsPose.HideKit(controller.ControllerGameObject);
+            }
+        }
+
+        private static void IdleStartPostfix(HandsIdling __instance)
+        {
+            var controller = __instance.Controller;
+            if (controller == null || !ClaymoreIds.IsClaymore(controller.Item))
+            {
+                return;
+            }
+
+            HandsPose.Apply(controller.ControllerGameObject);
+            HandsPose.HideKit(controller.ControllerGameObject);
+            TripwireAssets.Preload();
+            if (controller._player != null && controller._player.IsYourPlayer)
+            {
+                __instance.ChangeFireMode(Weapon.EFireMode.greanadePlanting);
+            }
+        }
+
+        private static bool PullRingPrefix(HandsIdling __instance)
+        {
+            // Bots that picked one up may still throw it; only players are forced to place it.
+            var controller = __instance.Controller;
+            if (controller == null || !ClaymoreIds.IsClaymore(controller.Item) || controller._player == null || !controller._player.IsYourPlayer)
+            {
+                return true;
+            }
+
+            __instance.ChangeFireMode(Weapon.EFireMode.greanadePlanting);
+            return false;
+        }
+
+        private static bool DropFinishedPrefix(HandsPlantOperation __instance)
+        {
+            var controller = __instance.Controller;
+            if (__instance.PlantOperationState != HandsPlantOperation.EPlantOperationState.Planting ||
+                __instance._plantingKit != null || controller == null || !ClaymoreIds.IsClaymore(controller.Item))
+            {
+                return true;
+            }
+
+            // The first-person carry places it with its own move; it replays this event once that is done.
+            if (ClaymoreCarry.DeferDrop(__instance))
+            {
+                return false;
+            }
+
+            Player player = controller._player;
+            TripwireVisualPlacer planner = player.TripwirePlanner;
+            if (!TripwireAssets.Ready)
+            {
+                // Placing now would consume the claymore without spawning it; keep it in hand instead.
+                Plugin.Log.LogError("Claymore not placed: the tripwire pool is not ready yet");
+                NotificationManager.DisplaySingletonWarningNotification("Tripwire/PlantUnavailable".Localized());
+                TripwireAssets.Preload();
+                player.ClearPlanting();
+            }
+            else
+            {
+                TripwireAssets.EnsureTripwireManager();
+                try
+                {
+                    player.InventoryController.PlantTripwire(controller.Item, null, planner.FirstPlantPosition, planner.SecondPlantPosition, result =>
+                    {
+                        player.ClearPlanting();
+                        if (result.Failed)
+                        {
+                            NotificationManager.DisplaySingletonWarningNotification("Tripwire/PlantUnavailable".Localized());
+                            Plugin.Log.LogError("Failed to place claymore: " + result.Error);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log.LogError("Failed to place claymore: " + ex);
+                    player.ClearPlanting();
+                }
+
+                // The inventory operation finishes asynchronously; if it throws, vanilla never clears the
+                // placement preview. Clear it ourselves if it is still up a moment later.
+                Plugin.Instance.StartCoroutine(ClearStalePlacement(player, planner));
+            }
+
+            // Let the vanilla body skip its kit-based planting and run its bookkeeping.
+            __instance.PlantOperationState = HandsPlantOperation.EPlantOperationState.Idling;
+            return true;
+        }
+
+        /// <summary>While a placement waits on the carry's move, an idle event must not reset the placement.</summary>
+        private static bool PlantIdleStartPrefix(HandsPlantOperation __instance)
+        {
+            return !ClaymoreCarry.IsDropPending(__instance);
+        }
+
+        private static IEnumerator ClearStalePlacement(Player player, TripwireVisualPlacer planner)
+        {
+            yield return new WaitForSeconds(2f);
+            if (player != null && planner != null && player.TripwirePlanner == planner &&
+                planner.TripwirePlanState == ETripwirePlanState.Planned)
+            {
+                Plugin.Log.LogWarning("Claymore placement did not finish; clearing the placement preview");
+                player.ClearPlanting();
+            }
+        }
+
+        private static void PlantStartPostfix(HandsPlantOperation __instance)
+        {
+            var controller = __instance.Controller;
+            if (controller == null || !ClaymoreIds.IsClaymore(controller.Item) || controller._player == null || !controller._player.IsYourPlayer)
+            {
+                return;
+            }
+
+            TripwireAssets.Preload();
+            try
+            {
+                SkipGrenadeArming(controller);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("Could not skip the grenade arming animation: " + ex.Message);
+            }
+
+            // If the jump skipped the animation event that opens the placement, open it ourselves.
+            Plugin.Instance.StartCoroutine(EnsurePlacementOpens(controller, __instance));
+        }
+
+        /// <summary>
+        /// The vanilla way into plant mode (IDLE TO PLANT, f1_idle_to_mine) is a 4.4 s sequence of the hands
+        /// tying the wire to the grenade's pin ring, which makes no sense for a claymore. Blend straight into
+        /// the plant idle pose instead; the placement animation itself (FIRE PLANT) is kept.
+        /// </summary>
+        private static void SkipGrenadeArming(Player.GrenadeHandsController controller)
+        {
+            IAnimator animator = controller.FirearmsAnimator?.Animator;
+            if (animator == null) return;
+
+            if (animator is UnityAnimatorWrapper wrapper && wrapper.Animator != null)
+            {
+                int layer = wrapper.Animator.GetLayerIndex("Hands");
+                wrapper.Animator.CrossFadeInFixedTime(PlantIdleState, 0.3f, layer >= 0 ? layer : HandsLayer);
+            }
+            else
+            {
+                animator.Play(PlantIdleState, HandsLayer, 0f);
+            }
+
+            AnimationControllerParametersTable.ResetTriggerFiremodeSwitch(animator);
+        }
+
+        private const string PlantIdleState = "IDLE PLANT";
+        private const int HandsLayer = 1;
+
+        private static IEnumerator EnsurePlacementOpens(Player.GrenadeHandsController controller, HandsPlantOperation operation)
+        {
+            yield return new WaitForSeconds(0.8f);
+            if (controller != null && !controller.Destroyed && controller.CurrentOperation == operation &&
+                operation.PlantOperationState == HandsPlantOperation.EPlantOperationState.StateIn)
+            {
+                operation.OnIdleStartAction();
+            }
+        }
+
+        private static bool PlantChangeFireModePrefix(HandsPlantOperation __instance, Weapon.EFireMode fireMode)
+        {
+            // A claymore has no throw mode: switching back would only play the grenade's pin-back animation
+            // and then return to plant mode.
+            var controller = __instance.Controller;
+            return fireMode != Weapon.EFireMode.grenadeThrowing || controller == null || !ClaymoreIds.IsClaymore(controller.Item);
+        }
+
+        private static readonly Func<AbstractAsyncOperation<PlantTripwireResult>, IResult> ExecuteAndFinish =
+            AccessTools.MethodDelegate<Func<AbstractAsyncOperation<PlantTripwireResult>, IResult>>(
+                AccessTools.Method(typeof(AbstractAsyncOperation<PlantTripwireResult>), "ExecuteAndFinish"));
+
+        private static bool ExecuteInternalPrefix(InventoryPlantOperation __instance, ref Task<IResult> __result)
+        {
+            if (__instance._plantingKit != null || !ClaymoreIds.IsClaymore(__instance.Tripwire))
+            {
+                return true;
+            }
+
+            __result = Task.FromResult(ExecuteAndFinish(__instance));
+            return false;
+        }
+
+        private static bool DescriptorPrefix(PlantTripwireOperationDescriptor __instance, IPlayer player, ref OperationCreationResult<EFT.InventoryLogic.Operations.AbstractOperation> __result)
+        {
+            if (__instance.PlantingKitId.HasValue || player.IsAI)
+            {
+                return true;
+            }
+
+            Option<Item> found = player.FindItemById(__instance.TripwireId);
+            if (found.Failed || !(found.Value is ThrowWeap claymore) || !ClaymoreIds.IsClaymore(claymore))
+            {
+                return true;
+            }
+
+            Vector3 from = __instance.FromPosition;
+            Vector3 to = __instance.ToPosition;
+            if (!TripwireSynchronizableObject.ValidateTripwirePosition(player.Transform.position, from, to, isAI: true, withLogs: true))
+            {
+                __result = new StringError("Invalid claymore position from player " + player.ProfileId + ".");
+                return false;
+            }
+
+            var simulated = ItemManipulator.SimulatePlantTripwire(player.InventoryController, claymore, null);
+            if (simulated.Failed)
+            {
+                __result = simulated.Error;
+                return false;
+            }
+
+            __result = new InventoryPlantOperation(__instance.OperationId, player.InventoryController, simulated.Value, from, to, player);
+            return false;
+        }
+
+        private static void GrenadeHotkeyFilterPostfix(ThrowWeap __0, ref bool __result)
+        {
+            if (__result && ClaymoreIds.IsClaymore(__0))
+            {
+                __result = false;
+            }
+        }
+    }
+}

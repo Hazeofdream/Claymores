@@ -1,0 +1,84 @@
+using System;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using Claymores.Client.Patches;
+using HarmonyLib;
+using UnityEngine;
+
+namespace Claymores.Client
+{
+    [BepInPlugin("com.claymores.mon50.client", "Claymores", "1.0.0")]
+    [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
+    public class Plugin : BaseUnityPlugin
+    {
+        internal static ManualLogSource Log;
+        internal static Plugin Instance;
+        internal static ConfigEntry<Vector3> HandsOffset;
+        internal static ConfigEntry<Vector3> HandsRotation;
+        internal static ConfigEntry<float> HandsScale;
+        internal static ConfigEntry<bool> CarryEnabled;
+        internal static ConfigEntry<Vector3> CarryPosition;
+        internal static ConfigEntry<Vector3> CarryRotation;
+        internal static ConfigEntry<Vector3> GripOffset;
+        internal static ConfigEntry<Vector3> HandRotation;
+        internal static ConfigEntry<Vector3> PlacePosition;
+        internal static ConfigEntry<float> CarryBobbing;
+
+        private void Awake()
+        {
+            Log = Logger;
+            Instance = this;
+
+            HandsOffset = Config.Bind("First person", "Position offset", Vector3.zero,
+                "Extra offset of the claymore in your hands, in metres (applied live).");
+            HandsRotation = Config.Bind("First person", "Rotation offset", Vector3.zero,
+                "Extra rotation of the claymore in your hands, in degrees (applied live).");
+            HandsScale = Config.Bind("First person", "Scale", 1f,
+                new ConfigDescription("Scale of the claymore in your hands.", new AcceptableValueRange<float>(0.5f, 1.5f)));
+            HandsOffset.SettingChanged += (_, __) => HandsPose.ApplyToLocalPlayer();
+            HandsRotation.SettingChanged += (_, __) => HandsPose.ApplyToLocalPlayer();
+            HandsScale.SettingChanged += (_, __) => HandsPose.ApplyToLocalPlayer();
+
+            CarryEnabled = Config.Bind("Two-handed carry", "Enabled", true,
+                "Carry the claymore in both hands, one on each side, while it is held (applied live).");
+            CarryPosition = Config.Bind("Two-handed carry", "Position", new Vector3(0f, -0.24f, 0.36f),
+                "Centre of the carried claymore from the camera, in metres: x right, y up, z forward.");
+            CarryRotation = Config.Bind("Two-handed carry", "Rotation", new Vector3(-8f, 0f, 0f),
+                "Rotation of the carried claymore, in degrees, relative to the view (negative x tips the top towards you).");
+            GripOffset = Config.Bind("Two-handed carry", "Wrist offset", new Vector3(0.03f, 0f, 0.06f),
+                "Where each wrist sits from the middle of the claymore's side, in metres: x outward, y up, z back along the fingers.");
+            HandRotation = Config.Bind("Two-handed carry", "Hand rotation", Vector3.zero,
+                "Extra rotation of the hands, in degrees, on top of the built-in 40° upward tilt (x tilts the fingers; mirrored for the left hand).");
+
+            PlacePosition = Config.Bind("Two-handed carry", "Placement position", new Vector3(0f, -0.05f, 0.42f),
+                "Where the claymore is held up to while placing it, before it is lowered: x right, y up, z forward, in metres.");
+            CarryBobbing = Config.Bind("Two-handed carry", "View bob", 1f,
+                new ConfigDescription("Strength of the walking bob and look sway while carrying (0 turns it off).",
+                    new AcceptableValueRange<float>(0f, 2f)));
+
+            ClaymoreSettings.Load();
+
+            var harmony = new Harmony("com.claymores.mon50.client");
+            Apply("hands", () => HandsPatches.Apply(harmony));
+            Apply("placement", () => PlacerPatches.Apply(harmony));
+            Apply("tripwire", () => TripwirePatches.Apply(harmony));
+            Apply("item", () => ItemPatches.Apply(harmony));
+            Apply("two-handed carry", () => ClaymoreCarry.Apply(harmony));
+            Apply("sound", () => SoundPatches.Apply(harmony));
+            Apply("interaction", () => InteractionPatches.Apply(harmony));
+        }
+
+        private static void Apply(string what, Action patch)
+        {
+            try
+            {
+                patch();
+            }
+            catch (Exception ex)
+            {
+                Log.LogError($"Claymores: could not apply the {what} patches: {ex}");
+            }
+        }
+    }
+}
