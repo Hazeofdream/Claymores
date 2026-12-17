@@ -27,6 +27,8 @@ namespace Claymores.Client.Patches
         public Vector3 Facing = Vector3.forward;
         public bool HeightValid = true;
         public bool LengthValid = true;
+        /// <summary>Why the current spot is refused, in words; null when it is allowed.</summary>
+        public string Reason;
         public readonly List<GameObject> ExtraPegs = new List<GameObject>();
         public readonly List<TripwireProceduralMesh> ExtraLines = new List<TripwireProceduralMesh>();
         /// <summary>The preview line's own shape, for when the shared preview is used for a vanilla grenade again.</summary>
@@ -188,8 +190,21 @@ namespace Claymores.Client.Patches
                 state.LockedClaymore = __instance._secondTripwire.transform.position;
                 __instance.TripwirePlanState = ETripwirePlanState.SecondPlant;
             }
+            else
+            {
+                NotifyRefused(state);
+            }
 
             return false;
+        }
+
+        /// <summary>A click on a red spot: say why it is refused.</summary>
+        private static void NotifyRefused(ClaymorePlacerState state)
+        {
+            string text = state.Reason != null
+                ? "Cannot place the claymore here: " + state.Reason
+                : "Tripwire/PlantUnavailable".Localized();
+            NotificationManager.DisplaySingletonWarningNotification(text);
         }
 
         private static bool _placementErrorLogged;
@@ -254,6 +269,12 @@ namespace Claymores.Client.Patches
             flat.y = 0f;
             state.LengthValid = flat.magnitude >= TripLineFan.MinLineLength;
             bool valid = spotValid && state.HeightValid && state.LengthValid && TripLineFan.IsValidLine(main, claymore);
+            string reason = valid ? null : Explain(__instance, state, planState, claymore, main);
+            if (reason != state.Reason)
+            {
+                state.Reason = reason;
+                Plugin.LogDebug(reason == null ? "Claymore placement: spot allowed" : "Claymore placement refused: " + reason);
+            }
 
             if (MinValidFrames(__instance) < 5)
             {
@@ -292,6 +313,42 @@ namespace Claymores.Client.Patches
             __instance.FirstPlantPosition = main;
             __instance.SecondPlantPosition = claymore;
             SetAvailable(__instance, state, allow);
+        }
+
+        private static readonly AccessTools.FieldRef<TripwireVisualPlacer, RaycastHit> LastHit =
+            AccessTools.FieldRefAccess<TripwireVisualPlacer, RaycastHit>("_lastHit");
+
+        /// <summary>The first check a refused spot fails, in words, naming what is in the way.</summary>
+        private static string Explain(TripwireVisualPlacer placer, ClaymorePlacerState state, ETripwirePlanState planState,
+            Vector3 claymore, Vector3 main)
+        {
+            if (planState == ETripwirePlanState.FirstPlant)
+            {
+                RaycastHit hit = LastHit(placer);
+                Collider surface = hit.collider;
+                if (!HitValid(placer))
+                {
+                    if (surface == null || Vector3.Distance(hit.point, claymore) > 0.3f)
+                        return "no ground within reach";
+                    if (surface.isTrigger)
+                        return $"cannot stand on {surface.name}";
+                    float slope = Vector3.Angle(hit.normal, Vector3.up);
+                    if (Vector3.Dot(hit.normal, Vector3.up) <= Singleton<GlobalConfiguration>.Instance.TripwiresSettings.GroundDotProductTolerance)
+                        return $"the ground is too steep ({slope:0}°) at {surface.name}";
+                    return $"{surface.name} (layer {LayerMask.LayerToName(surface.gameObject.layer)}) is not ground a claymore can stand on";
+                }
+                if (!SizeValid(placer))
+                    return $"{(surface != null ? surface.name : "the surface")} is too small to stand on";
+            }
+
+            if (!state.HeightValid)
+                return $"the ground in front is {Mathf.Abs(main.y - claymore.y):0.00} m {(main.y > claymore.y ? "higher" : "lower")} " +
+                       $"than the claymore (at most {TripLineFan.MaxHeightDifference:0.0} m)";
+            if (!state.LengthValid)
+                return $"too close to something in front (needs {TripLineFan.MinLineLength:0.0} m of room)";
+
+            string blocker = TripLineFan.LineBlocker(main, claymore);
+            return blocker != null ? $"the trip line is blocked by {blocker}" : "the trip line is blocked";
         }
 
         private static void SetAvailable(TripwireVisualPlacer placer, ClaymorePlacerState state, bool available)
@@ -343,15 +400,15 @@ namespace Claymores.Client.Patches
 
             if (!__instance.AllowToPlantTripwire)
             {
-                string key = state.HeightValid ? "Tripwire/PlantUnavailable" : "Tripwire/PlantUnavailable/Height";
-                NotificationManager.DisplaySingletonWarningNotification(key.Localized());
+                NotifyRefused(state);
                 return false;
             }
 
-            if (!TripwireSynchronizableObject.ValidateTripwirePosition(RootPosition(__instance), __instance.FirstPlantPosition,
-                    __instance.SecondPlantPosition, isAI: true, withLogs: true))
+            // The host checks the line again with the same rule (HandsPatches.HostLineValid).
+            string blocker = TripLineFan.LineBlocker(__instance.FirstPlantPosition, __instance.SecondPlantPosition);
+            if (blocker != null)
             {
-                NotificationManager.DisplaySingletonWarningNotification("Tripwire/PlantUnavailable".Localized());
+                NotificationManager.DisplaySingletonWarningNotification("Cannot place the claymore here: the trip line is blocked by " + blocker);
                 return false;
             }
 

@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace Claymores.Client
 {
-    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.1")]
+    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.2")]
     [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
     public class Plugin : BaseUnityPlugin
     {
@@ -65,7 +65,9 @@ namespace Claymores.Client
                     new AcceptableValueRange<float>(0f, 2f)));
 
             DebugLogging = Config.Bind("Debug", "Verbose logging", false,
-                "Write informational messages (settings received, tripwire pool set up, what set a claymore off) to the log.");
+                "Write informational messages to the log: settings received, tripwire pool set up, what set a claymore off, " +
+                "and a step-by-step trace of a claymore's hands (draw, placement mode, placing, putting away, hand switches) " +
+                "with the inventory activities around them. Turn it on on the headless client too when reporting a Fika problem.");
 
             ClaymoreSettings.Load();
 
@@ -77,6 +79,7 @@ namespace Claymores.Client
             Apply("two-handed carry", () => ClaymoreCarry.Apply(harmony));
             Apply("sound", () => SoundPatches.Apply(harmony));
             Apply("interaction", () => InteractionPatches.Apply(harmony));
+            Apply("debug trace", () => ClaymoreTrace.Apply(harmony));
         }
 
         private static void Apply(string what, Action patch)

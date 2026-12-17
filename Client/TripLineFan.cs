@@ -156,7 +156,38 @@ namespace Claymores.Client
                 return false;
             }
 
-            return EFT.SynchronizableObjects.TripwireSynchronizableObject.ValidateTripwirePositionAI(claymore, anchor, claymore, false, true);
+            return LineBlocker(anchor, claymore) == null;
+        }
+
+        private static readonly RaycastHit[] LineHits = new RaycastHit[16];
+
+        /// <summary>
+        /// What blocks a trip line, or null when it is clear. Vanilla's bot rule (two sight lines 9 cm either side,
+        /// 18 cm up), but only solid world geometry counts: not trigger volumes (a door's interaction box, area
+        /// markers), and nothing on a player (on a host, the placing player's copy is crouched over the claymore).
+        /// The client's preview, its final check and the host all use this, so they agree.
+        /// </summary>
+        public static string LineBlocker(Vector3 anchor, Vector3 claymore)
+        {
+            Vector3 up = EFT.SynchronizableObjects.TripwireSynchronizableObject.VALIDATION_OFFSET;
+            foreach (float side in new[] { -0.09f, 0.09f })
+            {
+                Vector3 start = anchor + up + Vector3.right * side;
+                Vector3 delta = claymore + up + Vector3.right * side - start;
+                float length = delta.magnitude;
+                if (length < 0.001f) continue;
+
+                int count = Physics.RaycastNonAlloc(start, delta / length, LineHits, length,
+                    LayersMaskController.TripwireCheckLayerMaskNoPlayer, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; i++)
+                {
+                    Collider hit = LineHits[i].collider;
+                    if (hit == null || hit.GetComponentInParent<EFT.Player>() != null) continue;
+                    return $"{hit.name} (layer {LayerMask.LayerToName(hit.gameObject.layer)})";
+                }
+            }
+
+            return null;
         }
     }
 }

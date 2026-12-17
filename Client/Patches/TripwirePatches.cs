@@ -105,18 +105,56 @@ namespace Claymores.Client.Patches
         {
             var rig = ClaymoreRig.ActiveOn(__instance);
             Grenade grenade = GrenadeInWorld(__instance);
-            if (rig == null || grenade == null)
+            if (grenade == null)
             {
                 return;
             }
 
-            Solutions.Remove(grenade);
-            Solutions.Add(grenade, new FireSolution
+            if (rig != null)
             {
-                // The charge sits in the upper body, about 12 cm above the feet.
-                Origin = rig.ClaymorePosition + Vector3.up * 0.13f + rig.Facing * 0.04f,
-                Facing = rig.Facing
-            });
+                Solutions.Remove(grenade);
+                Solutions.Add(grenade, new FireSolution
+                {
+                    // The charge sits in the upper body, about 12 cm above the feet.
+                    Origin = rig.ClaymorePosition + Vector3.up * 0.13f + rig.Facing * 0.04f,
+                    Facing = rig.Facing
+                });
+            }
+
+            // The local blast uses the fire solution above.
+            if (grenade is ObservedGrenade observed && ClaymoreIds.IsClaymore(OriginalGrenade(__instance)))
+            {
+                ExplodeLocalCopy(observed);
+            }
+        }
+
+        /// <summary>
+        /// With Fika, a client's copy of the claymore's grenade explodes only when the host reports it done, and
+        /// silently expires after three times its fuse. A claymore's fuse is so short that the host's report
+        /// arrives with (or before) the trigger itself and is dropped, and the copy expires: no blast, no sound,
+        /// no fragments, though the host's blast still does the damage. Blow the copy up on its own fuse instead,
+        /// as the host's report would have. Whichever comes first wins; the other finds it gone.
+        /// </summary>
+        private static void ExplodeLocalCopy(ObservedGrenade grenade)
+        {
+            grenade.StopTimer();
+            Plugin.Instance.StartCoroutine(BlowUpAfterFuse(grenade, Mathf.Max(0f, grenade.WeaponSource.GetExplDelay)));
+        }
+
+        private static System.Collections.IEnumerator BlowUpAfterFuse(ObservedGrenade grenade, float fuse)
+        {
+            // At least a frame: the tripwire and Fika finish setting the grenade up after this patch.
+            float blowAt = Time.time + fuse;
+            yield return null;
+            while (grenade != null && Time.time < blowAt)
+            {
+                yield return null;
+            }
+
+            if (grenade != null)
+            {
+                grenade.OnDoneFromNet();
+            }
         }
 
         /// <summary>A shot on the tripwire's line: sets off a vanilla tripwire, never a claymore (only its body).</summary>

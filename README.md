@@ -17,7 +17,7 @@ SPT_Runtime\user\mods\Claymores\          server mod, bundle (config.json is cre
 BepInEx\plugins\Claymores\Claymores.Client.dll
 ```
 
-Both parts are required. With Fika, every player needs the client plugin.
+Both parts are required. With Fika, every player needs the client plugin, and so does the headless client if you use one: the host checks and carries out every placement.
 
 ## Using it
 

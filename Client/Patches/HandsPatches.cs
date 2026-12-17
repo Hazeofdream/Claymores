@@ -44,12 +44,18 @@ namespace Claymores.Client.Patches
 
             harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.OnDropFinishedAction)),
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(DropFinishedPrefix)));
+            harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.HideGrenade)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(RemoteHidePrefix)));
             harmony.Patch(AccessTools.DeclaredMethod(typeof(HandsPlantOperation), "Start", Type.EmptyTypes),
                 postfix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantStartPostfix)));
             harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.OnIdleStartAction)),
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantIdleStartPrefix)));
             harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.ChangeFireMode)),
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantChangeFireModePrefix)));
+            harmony.Patch(AccessTools.Method(typeof(HandsPlantOperation), nameof(HandsPlantOperation.CanChangeFireMode)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(PlantCanChangeFireModePrefix)));
+            harmony.Patch(AccessTools.Method(typeof(HandsIdling), nameof(HandsIdling.ChangeFireMode)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(IdleChangeFireModePrefix)));
             harmony.Patch(AccessTools.Method(typeof(AmmoCountPanel), nameof(AmmoCountPanel.ShowFireMode)),
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(ShowFireModePrefix)));
 
@@ -57,6 +63,8 @@ namespace Claymores.Client.Patches
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(ExecuteInternalPrefix)));
             harmony.Patch(AccessTools.Method(typeof(PlantTripwireOperationDescriptor), nameof(PlantTripwireOperationDescriptor.ToInventoryOperation)),
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(DescriptorPrefix)));
+            harmony.Patch(AccessTools.Method(typeof(InventoryPlantOperation), nameof(InventoryPlantOperation.ToDescriptor)),
+                prefix: new HarmonyMethod(typeof(HandsPatches), nameof(ToDescriptorPrefix)));
 
             // The grenade hotkey picks a random reachable grenade; never let it pick a claymore.
             MethodInfo filter = AccessTools.GetDeclaredMethods(typeof(PlayerInputTranslator))
@@ -166,7 +174,9 @@ namespace Claymores.Client.Patches
             TripwireAssets.Preload();
             if (controller._player != null && controller._player.IsYourPlayer)
             {
-                __instance.ChangeFireMode(Weapon.EFireMode.greanadePlanting);
+                // Through the hands controller, not the operation: with Fika, the controller is what tells the
+                // host (and the other players) that the hands went into plant mode.
+                controller.ChangeFireMode(Weapon.EFireMode.greanadePlanting);
             }
         }
 
@@ -179,7 +189,7 @@ namespace Claymores.Client.Patches
                 return true;
             }
 
-            __instance.ChangeFireMode(Weapon.EFireMode.greanadePlanting);
+            controller.ChangeFireMode(Weapon.EFireMode.greanadePlanting);
             return false;
         }
 
@@ -189,6 +199,14 @@ namespace Claymores.Client.Patches
             if (__instance.PlantOperationState != HandsPlantOperation.EPlantOperationState.Planting ||
                 __instance._plantingKit != null || controller == null || !ClaymoreIds.IsClaymore(controller.Item))
             {
+                return true;
+            }
+
+            if (controller._player == null || !controller._player.IsYourPlayer)
+            {
+                // Another player's copy (a Fika host or client): its owner places the claymore. Just let
+                // the hands finish, without vanilla's "no kits" error.
+                __instance.PlantOperationState = HandsPlantOperation.EPlantOperationState.Idling;
                 return true;
             }
 
@@ -237,6 +255,27 @@ namespace Claymores.Client.Patches
             // Let the vanilla body skip its kit-based planting and run its bookkeeping.
             __instance.PlantOperationState = HandsPlantOperation.EPlantOperationState.Idling;
             return true;
+        }
+
+        /// <summary>
+        /// Another player's copy that is mid-placement waits for the drop animation before it can be put away.
+        /// A headless host plays no animation, and a placement the host refused never gets one either, so that
+        /// copy would hold the claymore forever ("being modified") the moment its owner switches hands.
+        /// Its owner has already finished: put it away now.
+        /// </summary>
+        private static bool RemoteHidePrefix(HandsPlantOperation __instance, Action onHidden)
+        {
+            var controller = __instance.Controller;
+            if (__instance.PlantOperationState != HandsPlantOperation.EPlantOperationState.Planting ||
+                controller == null || !ClaymoreIds.IsClaymore(controller.Item) ||
+                controller._player == null || controller._player.IsYourPlayer)
+            {
+                return true;
+            }
+
+            __instance.PlantOperationState = HandsPlantOperation.EPlantOperationState.Planted;
+            onHidden?.Invoke();
+            return false;
         }
 
         /// <summary>While a placement waits on the carry's move, an idle event must not reset the placement.</summary>
@@ -314,6 +353,42 @@ namespace Claymores.Client.Patches
             }
         }
 
+        /// <summary>
+        /// A claymore never goes back to throw mode. Refused here, where the hands controller asks first, so that
+        /// with Fika the switch is not announced to the host either.
+        /// </summary>
+        private static bool PlantCanChangeFireModePrefix(HandsPlantOperation __instance, Weapon.EFireMode fireMode, ref bool __result)
+        {
+            var controller = __instance.Controller;
+            if (fireMode != Weapon.EFireMode.grenadeThrowing || controller == null || !ClaymoreIds.IsClaymore(controller.Item))
+            {
+                return true;
+            }
+
+            __result = false;
+            return false;
+        }
+
+        private static readonly AccessTools.FieldRef<HandsIdling, bool> IdleAnimationComplete =
+            AccessTools.FieldRefAccess<HandsIdling, bool>("_idleAnimationComplete");
+
+        /// <summary>
+        /// Another player's claymore going into plant mode (Fika: the host and the other clients replaying it). The
+        /// switch waits for the idle animation's event, which this copy of the player may never play (a headless
+        /// host draws nothing); its owner already waited for it, so it is not waited for again.
+        /// </summary>
+        private static void IdleChangeFireModePrefix(HandsIdling __instance, Weapon.EFireMode fireMode)
+        {
+            var controller = __instance.Controller;
+            if (fireMode != Weapon.EFireMode.greanadePlanting || controller == null || controller._player == null ||
+                controller._player.IsYourPlayer || !ClaymoreIds.IsClaymore(controller.Item))
+            {
+                return;
+            }
+
+            IdleAnimationComplete(__instance) = true;
+        }
+
         private static bool PlantChangeFireModePrefix(HandsPlantOperation __instance, Weapon.EFireMode fireMode)
         {
             // A claymore has no throw mode: switching back would only play the grenade's pin-back animation
@@ -352,8 +427,10 @@ namespace Claymores.Client.Patches
 
             Vector3 from = __instance.FromPosition;
             Vector3 to = __instance.ToPosition;
-            if (!TripwireSynchronizableObject.ValidateTripwirePosition(player.Transform.position, from, to, isAI: true, withLogs: true))
+            if (!HostLineValid(from, to, out string reason))
             {
+                Plugin.Log.LogWarning($"Refused a claymore placement from {player.ProfileId}: {reason} " +
+                                      $"(line {from} -> {to}, player at {player.Transform.position})");
                 __result = new StringError("Invalid claymore position from player " + player.ProfileId + ".");
                 return false;
             }
@@ -366,6 +443,46 @@ namespace Claymores.Client.Patches
             }
 
             __result = new InventoryPlantOperation(__instance.OperationId, player.InventoryController, simulated.Value, from, to, player);
+            return false;
+        }
+
+        /// <summary>
+        /// The host's check of a claymore line: the same rule as the placing client's preview (see
+        /// <see cref="TripLineFan.LineBlocker"/>), plus vanilla's 20 cm height limit.
+        /// </summary>
+        private static bool HostLineValid(Vector3 from, Vector3 to, out string reason)
+        {
+            if (Mathf.Abs(to.y - from.y) > TripLineFan.MaxHeightDifference)
+            {
+                reason = $"height difference {Mathf.Abs(to.y - from.y):0.00} m";
+                return false;
+            }
+
+            string blocker = TripLineFan.LineBlocker(from, to);
+            reason = blocker == null ? null : "blocked by " + blocker;
+            return blocker == null;
+        }
+
+        /// <summary>
+        /// Vanilla turns the null planting-kit id into a MongoID, which throws on an empty id.
+        /// Offline nothing serializes the operation; with Fika a client sends it to the host, so a
+        /// claymore (planted without a kit) would never reach the host. Leave the kit id unset instead.
+        /// </summary>
+        private static bool ToDescriptorPrefix(InventoryPlantOperation __instance, ref InventoryOperationDescriptor __result)
+        {
+            if (__instance._plantingKit != null)
+            {
+                return true;
+            }
+
+            __result = new PlantTripwireOperationDescriptor
+            {
+                Operation = __instance,
+                TripwireId = __instance.Tripwire.Id,
+                PlantingKitId = null,
+                FromPosition = __instance._fromPosition,
+                ToPosition = __instance._toPosition
+            };
             return false;
         }
 

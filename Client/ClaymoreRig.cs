@@ -56,6 +56,10 @@ namespace Claymores.Client
             new List<(TripwireProceduralMesh, Transform, Vector3)>();
         private Coroutine _lifetime;
         private Coroutine _cone;
+        private Coroutine _lineWatch;
+        // Every trip line (wire or beam), end to end, for the host's own crossing check (see WatchLines).
+        private readonly List<(Vector3 a, Vector3 b)> _tripSegments = new List<(Vector3, Vector3)>();
+        private readonly Dictionary<Player, Vector3> _lastFeet = new Dictionary<Player, Vector3>();
         private CapsuleCollider _lineBallistic;
         private bool _lineBallisticWasEnabled;
         private Coroutine _deploy;
@@ -103,6 +107,7 @@ namespace Claymores.Client
                 HideRenderers(tripwire._firstStake);
                 HideRenderers(tripwire._line != null ? tripwire._line.gameObject : null);
                 AddLaser(TripLineFan.LaserOrigin(ClaymorePosition, Facing), TripLineFan.LaserEnd(tripwire.FromPosition));
+                _tripSegments.Add((TripLineFan.LaserOrigin(ClaymorePosition, Facing), TripLineFan.LaserEnd(tripwire.FromPosition)));
             }
             else if (tripwire._line != null)
             {
@@ -113,6 +118,7 @@ namespace Claymores.Client
                 Vector3 end = TripLineFan.WireEnd(claymorePivot.position, tripwire.FromPosition, settings.Trigger.TriggerRange);
                 _wires.Add((tripwire._line, tripwire._firstStake.transform, end));
                 FitCapsule(tripwire._collisionCollider, end, claymorePivot.position);
+                _tripSegments.Add((end, claymorePivot.position));
             }
 
             List<TripLineFan.Line> lines = TripLineFan.Compute(ClaymorePosition, Facing, settings);
@@ -151,6 +157,11 @@ namespace Claymores.Client
             if (laser)
             {
                 _cone = StartCoroutine(WatchCone());
+            }
+
+            if (IsHost())
+            {
+                _lineWatch = StartCoroutine(WatchLines());
             }
 
             // The vanilla timer turns the tripwire back into loot after a while; the claymore uses its own lifetime.
@@ -201,6 +212,7 @@ namespace Claymores.Client
             _spawned.Add(collision);
             var capsule = collision.GetComponent<CapsuleCollider>();
             FitCapsule(capsule, from, to);
+            _tripSegments.Add((from, to));
             // Shooting a trip line does nothing: its bullet collider is switched off, so shots pass through.
             foreach (var ballistic in collision.GetComponentsInChildren<BallisticCollider>(true))
             {
@@ -307,6 +319,98 @@ namespace Claymores.Client
                 }
             }
             _cone = null;
+        }
+
+        private const float LineCheckInterval = 0.05f;
+        // How close to a line a player's feet must come, sideways, to count as standing on it.
+        private const float LineTouchRadius = 0.2f;
+        // A line counts as touched when it runs this far below or above a player's feet.
+        private const float LineBelowFeet = 0.3f;
+        private const float LineAboveFeet = 1.0f;
+
+        /// <summary>
+        /// Whether this game decides what sets claymores off: offline, or a Fika host (a client's trigger does nothing;
+        /// the host's state is synced to it).
+        /// </summary>
+        private static bool IsHost()
+        {
+            return Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance.GetType().Name != "FikaClientGameWorld";
+        }
+
+        /// <summary>
+        /// On a host, other players' copies are moved by their network updates, not by a character controller, so
+        /// walking through a trip line's collider never reaches the vanilla trigger (a headless host has nobody
+        /// else). Check them here instead: a player whose feet cross a line, or stand on one, sets it off. The
+        /// host's own player and bots still trip lines through the vanilla collider.
+        /// </summary>
+        private IEnumerator WatchLines()
+        {
+            var wait = new WaitForSeconds(LineCheckInterval);
+            while (Active)
+            {
+                yield return wait;
+                if (_tripwire == null || _tripwire.TripwireState != ETripwireState.Wait || !Singleton<GameWorld>.Instantiated)
+                {
+                    continue;
+                }
+
+                List<Player> players = Singleton<GameWorld>.Instance.AllAlivePlayersList;
+                for (int i = players.Count - 1; i >= 0; i--)
+                {
+                    Player player = players[i];
+                    if (player == null || player.IsYourPlayer || player.IsAI || !player.HealthController.IsAlive) continue;
+
+                    Vector3 feet = player.Position;
+                    Vector3 last = _lastFeet.TryGetValue(player, out Vector3 previous) ? previous : feet;
+                    _lastFeet[player] = feet;
+                    if (!Armed) continue;
+
+                    foreach (var segment in _tripSegments)
+                    {
+                        if (!Crosses(segment.a, segment.b, last, feet)) continue;
+                        if (TryTrigger())
+                        {
+                            Plugin.LogDebug($"Claymore set off by {player.Profile?.Nickname ?? "a player"} walking into a trip line");
+                        }
+                        _lineWatch = null;
+                        yield break;
+                    }
+                }
+            }
+            _lineWatch = null;
+        }
+
+        /// <summary>Whether feet moving from <paramref name="from"/> to <paramref name="to"/> crossed or now stand on line a-b.</summary>
+        private static bool Crosses(Vector3 a, Vector3 b, Vector3 from, Vector3 to)
+        {
+            Vector2 a2 = new Vector2(a.x, a.z), b2 = new Vector2(b.x, b.z);
+            Vector2 p2 = new Vector2(from.x, from.z), q2 = new Vector2(to.x, to.z);
+
+            // Stepped across it since the last check.
+            Vector2 line = b2 - a2, step = q2 - p2;
+            float denominator = line.x * step.y - line.y * step.x;
+            if (Mathf.Abs(denominator) > 1e-6f)
+            {
+                Vector2 offset = p2 - a2;
+                float t = (offset.x * step.y - offset.y * step.x) / denominator;
+                float s = (offset.x * line.y - offset.y * line.x) / denominator;
+                if (t >= 0f && t <= 1f && s >= 0f && s <= 1f &&
+                    HeightTouches(Mathf.Lerp(a.y, b.y, t), Mathf.Lerp(from.y, to.y, s)))
+                {
+                    return true;
+                }
+            }
+
+            // Standing on it now.
+            float along = line.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector2.Dot(q2 - a2, line) / line.sqrMagnitude) : 0f;
+            Vector2 nearest = a2 + line * along;
+            return (q2 - nearest).magnitude <= LineTouchRadius && HeightTouches(Mathf.Lerp(a.y, b.y, along), to.y);
+        }
+
+        private static bool HeightTouches(float lineY, float feetY)
+        {
+            float above = lineY - feetY;
+            return above >= -LineBelowFeet && above <= LineAboveFeet;
         }
 
         public bool InCone(Vector3 feet)
@@ -486,6 +590,12 @@ namespace Claymores.Client
                 _cone = null;
             }
 
+            if (_lineWatch != null)
+            {
+                StopCoroutine(_lineWatch);
+                _lineWatch = null;
+            }
+
             if (_deploy != null)
             {
                 StopCoroutine(_deploy);
@@ -504,6 +614,8 @@ namespace Claymores.Client
             if (_lifetime != null) StopCoroutine(_lifetime);
             if (_cone != null) StopCoroutine(_cone);
             _cone = null;
+            if (_lineWatch != null) StopCoroutine(_lineWatch);
+            _lineWatch = null;
             if (_lineBallistic != null)
             {
                 _lineBallistic.enabled = _lineBallisticWasEnabled;
@@ -556,6 +668,8 @@ namespace Claymores.Client
             _hiddenObjects.Clear();
             _lasers.Clear();
             _wires.Clear();
+            _tripSegments.Clear();
+            _lastFeet.Clear();
             Active = false;
             _tripwire = null;
         }
