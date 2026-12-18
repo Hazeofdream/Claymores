@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Claymores.Server</RootNamespace>
     <AssemblyName>Claymores</AssemblyName>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <OutputType>Library</OutputType>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

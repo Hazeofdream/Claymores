@@ -24,13 +24,13 @@ namespace Claymores.Client
     public static class ClaymoreCarry
     {
         // MON-50 model, in mesh units: Z up with the pivot on the ground, front towards -X, width along Y.
-        private const float MeshCenterZ = 0.1344f;
-        private const float MeshHalfWidth = 0.2236f / 2f;
+        internal const float MeshCenterZ = 0.1344f;
+        internal const float MeshHalfWidth = 0.2236f / 2f;
         // Grips sit this far behind the middle of each side (towards the player), so the hands stay clear of the body.
-        private const float GripBack = 0.015f;
+        internal const float GripBack = 0.015f;
 
         // Turns the model upright, its front facing forward: mesh +Z -> up, mesh -X -> forward, mesh -Y -> right.
-        private static readonly Quaternion Upright = Quaternion.LookRotation(Vector3.up, Vector3.left);
+        internal static readonly Quaternion Upright = Quaternion.LookRotation(Vector3.up, Vector3.left);
 
         private const float BlendInSpeed = 3f;
         private const float BlendOutSpeed = 6f;
@@ -74,12 +74,12 @@ namespace Claymores.Client
         private static bool _hasLastCamera;
         private static bool _failed;
 
-        private static readonly AccessTools.FieldRef<Player, LimbIK[]> LimbsRef =
+        internal static readonly AccessTools.FieldRef<Player, LimbIK[]> LimbsRef =
             AccessTools.FieldRefAccess<Player, LimbIK[]>("_limbs");
 
         private static readonly Dictionary<Transform, HandAxes> Axes = new Dictionary<Transform, HandAxes>();
 
-        private struct HandAxes
+        internal struct HandAxes
         {
             public Quaternion Basis;   // frame in the palm's rotation space: z = fingers, y = out of the palm
             public Transform[] Thumb;  // Digit11, Digit12, Digit13 (later ones may be null)
@@ -91,7 +91,7 @@ namespace Claymores.Client
         private const float ThumbRaise = 0.03f;
 
         // Hands tilt up within the palm's plane, fingers up-forward: puts the thumbs behind, by the back face.
-        private const float HandPitch = -40f;
+        internal const float HandPitch = -40f;
         // Most each thumb joint (root, middle) may swing towards the back face, in degrees; past this the
         // skinned glove tears.
         private static readonly float[] ThumbSwingLimits = { 20f, 45f };
@@ -113,11 +113,19 @@ namespace Claymores.Client
         {
             harmony.Patch(AccessTools.Method(typeof(Player), nameof(Player.VisualPass)),
                 postfix: new HarmonyMethod(typeof(ClaymoreCarry), nameof(VisualPassPostfix)));
+            ClaymoreCarryThirdPerson.Apply(harmony);
         }
 
         private static void VisualPassPostfix(Player __instance)
         {
-            if (_failed || __instance == null || !__instance.IsYourPlayer) return;
+            if (__instance == null) return;
+            // Everyone else, and yourself when not in first person: the body-anchored third-person carry.
+            if (!__instance.IsYourPlayer || !__instance.FirstPersonPointOfView)
+            {
+                ClaymoreCarryThirdPerson.Update(__instance);
+            }
+
+            if (_failed || !__instance.IsYourPlayer) return;
             try
             {
                 Update(__instance);
@@ -255,7 +263,7 @@ namespace Claymores.Client
         /// matching joint does, reflected across the claymore's centre plane. Works on joint directions, not local
         /// rotations, because the two arms are mirrored copies whose bone axes do not match.
         /// </summary>
-        private static void MirrorFingers(Transform fromPalm, Transform toPalm, Vector3 planeNormal, float weight)
+        internal static void MirrorFingers(Transform fromPalm, Transform toPalm, Vector3 planeNormal, float weight)
         {
             if (weight <= 0f || fromPalm == null || toPalm == null) return;
             Transform[][] source = FingerChains(fromPalm);
@@ -405,10 +413,10 @@ namespace Claymores.Client
             }
         }
 
-        private enum Phase { None, Hold, Place, Lower }
+        internal enum Phase { None, Hold, Place, Lower }
 
         /// <summary>Held from the draw on; placed with the scripted move; lowered out of view when put away.</summary>
-        private static Phase PhaseOf(Player.GrenadeHandsController hands)
+        internal static Phase PhaseOf(Player.GrenadeHandsController hands)
         {
             switch (hands.CurrentOperation)
             {
@@ -595,7 +603,7 @@ namespace Claymores.Client
         /// mirrored (negatively scaled) arm. The palm normal comes from the fingers and the index-to-pinky line,
         /// which lie in the palm's plane; the thumb sticks out of it and would tilt the result.
         /// </summary>
-        private static bool TryGetAxes(Transform palm, bool left, out HandAxes axes)
+        internal static bool TryGetAxes(Transform palm, bool left, out HandAxes axes)
         {
             if (Axes.TryGetValue(palm, out axes)) return true;
 

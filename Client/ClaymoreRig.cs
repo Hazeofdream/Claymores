@@ -332,7 +332,7 @@ namespace Claymores.Client
         /// Whether this game decides what sets claymores off: offline, or a Fika host (a client's trigger does nothing;
         /// the host's state is synced to it).
         /// </summary>
-        private static bool IsHost()
+        internal static bool IsHost()
         {
             return Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance.GetType().Name != "FikaClientGameWorld";
         }

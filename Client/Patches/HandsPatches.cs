@@ -65,6 +65,8 @@ namespace Claymores.Client.Patches
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(DescriptorPrefix)));
             harmony.Patch(AccessTools.Method(typeof(InventoryPlantOperation), nameof(InventoryPlantOperation.ToDescriptor)),
                 prefix: new HarmonyMethod(typeof(HandsPatches), nameof(ToDescriptorPrefix)));
+            harmony.Patch(AccessTools.PropertyGetter(typeof(EFT.InventoryLogic.Operations.AbstractOperation), nameof(EFT.InventoryLogic.Operations.AbstractOperation.Items)),
+                postfix: new HarmonyMethod(typeof(HandsPatches), nameof(ItemsPostfix)));
 
             // The grenade hotkey picks a random reachable grenade; never let it pick a claymore.
             MethodInfo filter = AccessTools.GetDeclaredMethods(typeof(PlayerInputTranslator))
@@ -425,9 +427,11 @@ namespace Claymores.Client.Patches
                 return true;
             }
 
+            // Only the host judges the line. A Fika client receives plants the host already accepted (its own
+            // and other players'); refusing one there would leave that client without the claymore.
             Vector3 from = __instance.FromPosition;
             Vector3 to = __instance.ToPosition;
-            if (!HostLineValid(from, to, out string reason))
+            if (ClaymoreRig.IsHost() && !HostLineValid(from, to, out string reason))
             {
                 Plugin.Log.LogWarning($"Refused a claymore placement from {player.ProfileId}: {reason} " +
                                       $"(line {from} -> {to}, player at {player.Transform.position})");
@@ -484,6 +488,20 @@ namespace Claymores.Client.Patches
                 ToPosition = __instance._toPosition
             };
             return false;
+        }
+
+        /// <summary>
+        /// A claymore's plant operation has no planting kit, but the operation still lists the kit among its
+        /// items, as null. A Fika client waits for each item's owner before running a received operation and
+        /// throws on the null, every frame: the plant never runs there, and every later inventory operation
+        /// queues behind it, so planted, picked-up and disarmed claymores (and any other item) fall out of sync.
+        /// </summary>
+        private static void ItemsPostfix(EFT.InventoryLogic.Operations.AbstractOperation __instance, ref System.Collections.Generic.IEnumerable<Item> __result)
+        {
+            if (__instance is InventoryPlantOperation plant && plant._plantingKit == null)
+            {
+                __result = __result.Where(item => item != null);
+            }
         }
 
         private static void GrenadeHotkeyFilterPostfix(ThrowWeap __0, ref bool __result)
