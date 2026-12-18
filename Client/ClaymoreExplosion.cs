@@ -90,13 +90,14 @@ namespace Claymores.Client
 
             // Fragments that are not simulated individually still hit what is in the cone:
             // each player in front gets the hits their body would catch from the full count.
+            // In a Fika raid each game does this for the players it applies shrapnel to (see ShrapnelDamagePatches).
             int unsimulated = total - simulated;
             if (unsimulated > 0 && Singleton<GameWorld>.Instantiated)
             {
                 float coneFactor = 4f * Mathf.Tan(halfWidth * Mathf.Deg2Rad) * Mathf.Tan(Mathf.Max(halfHeight, 5f) * Mathf.Deg2Rad);
                 foreach (Player player in Singleton<GameWorld>.Instance.AllAlivePlayersList)
                 {
-                    if (player == null) continue;
+                    if (!Patches.ShrapnelDamagePatches.AppliesDamageTo(player)) continue;
                     Vector3 chest = player.Position + Vector3.up * 1.1f;
                     Vector3 toPlayer = chest - origin;
                     float distance = toPlayer.magnitude;

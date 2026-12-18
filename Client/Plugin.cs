@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace Claymores.Client
 {
-    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.3")]
+    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.4")]
     [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
     public class Plugin : BaseUnityPlugin
     {
@@ -76,6 +76,7 @@ namespace Claymores.Client
             Apply("placement", () => PlacerPatches.Apply(harmony));
             Apply("tripwire", () => TripwirePatches.Apply(harmony));
             Apply("tripwire sync", () => NetworkTripwirePatches.Apply(harmony));
+            Apply("shrapnel damage", () => ShrapnelDamagePatches.Apply(harmony));
             Apply("item", () => ItemPatches.Apply(harmony));
             Apply("two-handed carry", () => ClaymoreCarry.Apply(harmony));
             Apply("sound", () => SoundPatches.Apply(harmony));
