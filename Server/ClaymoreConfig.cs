@@ -22,6 +22,9 @@ public record TriggerSettings
     /// <summary>Prong range: length of every trip line (prong) from the claymore, in metres (0.5 to 25).</summary>
     public double TriggerRange { get; init; } = 3.5;
 
+    /// <summary>Refuse a placement whose main trip line ends more than 0.2 m higher or lower than the claymore (the vanilla tripwire rule). Off: any height, as long as the lines are clear.</summary>
+    public bool HeightCheck { get; init; } = false;
+
     /// <summary>Wire mode: number of trip lines fanned out in front of the claymore (1 = a single straight line). Laser mode always uses two.</summary>
     public int TripLineCount { get; init; } = 3;
 

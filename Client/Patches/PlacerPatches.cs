@@ -113,6 +113,62 @@ namespace Claymores.Client.Patches
             harmony.Patch(AccessTools.Method(type, nameof(TripwireVisualPlacer.ProcessPlacement)), prefix: new HarmonyMethod(typeof(PlacerPatches), nameof(ProcessPlacementPrefix)));
             harmony.Patch(AccessTools.Method(type, nameof(TripwireVisualPlacer.CanStartPlanting)), prefix: new HarmonyMethod(typeof(PlacerPatches), nameof(CanStartPlantingPrefix)));
             harmony.Patch(AccessTools.Method(type, nameof(TripwireVisualPlacer.ClearPlanting)), postfix: new HarmonyMethod(typeof(PlacerPatches), nameof(ClearPlantingPostfix)));
+
+            // Hold to place: the fire press locks the spot (vanilla), the release places it.
+            harmony.Patch(AccessTools.Method(typeof(GrenadeInputTranslator), nameof(GrenadeInputTranslator.TranslateCommand)),
+                prefix: new HarmonyMethod(typeof(PlacerPatches), nameof(FireReleasePrefix)));
+            harmony.Patch(AccessTools.Method(typeof(Player.GrenadeHandsController.PlantTripwireOperation),
+                    nameof(Player.GrenadeHandsController.PlantTripwireOperation.HandleFireInput)),
+                prefix: new HarmonyMethod(typeof(PlacerPatches), nameof(PlantFirePrefix)));
+        }
+
+        // ---- Hold to place -------------------------------------------------------------------------
+
+        private static bool _placingOnRelease;
+
+        /// <summary>Your own claymore, aimed and locked (stage 2), with Hold to place on.</summary>
+        private static Player.GrenadeHandsController.PlantTripwireOperation HeldPlacement(IGrenadeController controller)
+        {
+            if (!Plugin.HoldToPlace.Value || !(controller is Player.GrenadeHandsController hands) ||
+                !ClaymoreIds.IsClaymore(hands.Item) || hands._player == null || !hands._player.IsYourPlayer)
+            {
+                return null;
+            }
+
+            var plant = hands.CurrentOperation as Player.GrenadeHandsController.PlantTripwireOperation;
+            TripwireVisualPlacer planner = hands._player.TripwirePlanner;
+            return plant != null && planner != null && planner.TripwirePlanState == ETripwirePlanState.SecondPlant &&
+                   plant.PlantOperationState == Player.GrenadeHandsController.PlantTripwireOperation.EPlantOperationState.Idling
+                ? plant
+                : null;
+        }
+
+        /// <summary>Releasing fire places the locked claymore, as a second press would.</summary>
+        private static void FireReleasePrefix(GrenadeInputTranslator __instance, EFT.InputSystem.ECommand command)
+        {
+            if (command != EFT.InputSystem.ECommand.FinishHighThrow || __instance._controller == null || !__instance._controller.CanThrow())
+            {
+                return;
+            }
+
+            var plant = HeldPlacement(__instance._controller);
+            if (plant == null) return;
+
+            _placingOnRelease = true;
+            try
+            {
+                plant.HandleFireInput();
+            }
+            finally
+            {
+                _placingOnRelease = false;
+            }
+        }
+
+        /// <summary>With Hold to place, a press on a locked claymore does nothing: its release places it.</summary>
+        private static bool PlantFirePrefix(Player.GrenadeHandsController.PlantTripwireOperation __instance)
+        {
+            return _placingOnRelease || HeldPlacement(__instance.Controller) == null;
         }
 
         /// <summary>The transform in a clone that sits where <paramref name="target"/> sits under <paramref name="root"/>.</summary>
@@ -264,11 +320,13 @@ namespace Claymores.Client.Patches
 
             List<TripLineFan.Line> lines = TripLineFan.Compute(claymore, state.Facing, settings);
             Vector3 main = lines[0].Anchor;
-            state.HeightValid = Mathf.Abs(main.y - claymore.y) <= TripLineFan.MaxHeightDifference;
+            state.HeightValid = TripLineFan.HeightAllowed(main, claymore);
+            // Too close to something in front only matters for the final placement: a spot locked facing a wall
+            // can still be turned away from it.
             Vector3 flat = main - claymore;
             flat.y = 0f;
-            state.LengthValid = flat.magnitude >= TripLineFan.MinLineLength;
-            bool valid = spotValid && state.HeightValid && state.LengthValid && TripLineFan.IsValidLine(main, claymore);
+            state.LengthValid = planState == ETripwirePlanState.FirstPlant || flat.magnitude >= TripLineFan.MinLineLength;
+            bool valid = spotValid && state.HeightValid && state.LengthValid && TripLineFan.LineBlocker(main, claymore) == null;
             string reason = valid ? null : Explain(__instance, state, planState, claymore, main);
             if (reason != state.Reason)
             {
@@ -345,7 +403,7 @@ namespace Claymores.Client.Patches
                 return $"the ground in front is {Mathf.Abs(main.y - claymore.y):0.00} m {(main.y > claymore.y ? "higher" : "lower")} " +
                        $"than the claymore (at most {TripLineFan.MaxHeightDifference:0.0} m)";
             if (!state.LengthValid)
-                return $"too close to something in front (needs {TripLineFan.MinLineLength:0.0} m of room)";
+                return $"too close to something in front (needs {TripLineFan.MinLineLength:0.0} m of room; turn it away)";
 
             string blocker = TripLineFan.LineBlocker(main, claymore);
             return blocker != null ? $"the trip line is blocked by {blocker}" : "the trip line is blocked";

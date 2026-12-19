@@ -16,6 +16,7 @@ namespace Claymores.Client
         {
             public string Mode = "Laser";
             public float TriggerRange = 3.5f;
+            public bool HeightCheck;
             public int TripLineCount = 3;
             public float TripLineSpreadDegrees = 50f;
             public float ArmingDelaySeconds;

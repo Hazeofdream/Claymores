@@ -141,22 +141,13 @@ namespace Claymores.Client
             return lines;
         }
 
-        /// <summary>Same rule the tripwire uses for bots and for other clients' copies: clear line of sight, small height difference.</summary>
-        public static bool IsValidLine(Vector3 anchor, Vector3 claymore)
+        /// <summary>
+        /// Whether the line's height difference is acceptable: always, unless the server's HeightCheck asks for the
+        /// vanilla tripwire limit (<see cref="MaxHeightDifference"/>).
+        /// </summary>
+        public static bool HeightAllowed(Vector3 anchor, Vector3 claymore)
         {
-            Vector3 flat = anchor - claymore;
-            flat.y = 0f;
-            if (flat.magnitude < MinLineLength)
-            {
-                return false;
-            }
-
-            if (Mathf.Abs(anchor.y - claymore.y) > MaxHeightDifference)
-            {
-                return false;
-            }
-
-            return LineBlocker(anchor, claymore) == null;
+            return !ClaymoreSettings.Current.Trigger.HeightCheck || Mathf.Abs(anchor.y - claymore.y) <= MaxHeightDifference;
         }
 
         private static readonly RaycastHit[] LineHits = new RaycastHit[16];

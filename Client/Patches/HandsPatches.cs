@@ -80,6 +80,73 @@ namespace Claymores.Client.Patches
             {
                 Plugin.Log.LogWarning("Grenade hotkey filter not found; the grenade key may draw a claymore");
             }
+
+            // And refuse a quick throw of a claymore however it is asked for: it would go off in the thrower's hand.
+            var quickThrow = new HarmonyMethod(typeof(HandsPatches), nameof(QuickThrowPrefix));
+            var quickThrowArgs = new[] { typeof(ThrowWeap), typeof(Callback<IQuickGrenadeThrowController>), typeof(bool) };
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(Player), nameof(Player.Proceed), quickThrowArgs), prefix: quickThrow);
+            Type fikaPlayer = AccessTools.TypeByName("Fika.Core.Main.Players.FikaPlayer");
+            MethodInfo fikaQuickThrow = fikaPlayer == null ? null : AccessTools.DeclaredMethod(fikaPlayer, nameof(Player.Proceed), quickThrowArgs);
+            if (fikaQuickThrow != null)
+            {
+                harmony.Patch(fikaQuickThrow, prefix: quickThrow);
+            }
+
+            PatchFastGrenadeThrow(harmony);
+        }
+
+        /// <summary>
+        /// Fast Grenade Throw quick-throws the first grenade of the quick-throw list. The list keeps claymores (the
+        /// grenade wheel shows them), but its pick skips them for the next grenade.
+        /// </summary>
+        private static void PatchFastGrenadeThrow(Harmony harmony)
+        {
+            try
+            {
+                if (!BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("com.vultify.fastgrenadethrow", out var fastThrow) ||
+                    fastThrow.Instance == null)
+                {
+                    return;
+                }
+
+                MethodInfo pick = AccessTools.Method(fastThrow.Instance.GetType(), "FindGrenade", new[] { typeof(Player) });
+                if (pick == null || pick.ReturnType != typeof(ThrowWeap))
+                {
+                    Plugin.Log.LogWarning("Fast Grenade Throw's grenade pick was not found: it may pick a claymore (the throw itself is refused)");
+                    return;
+                }
+
+                harmony.Patch(pick, postfix: new HarmonyMethod(typeof(HandsPatches), nameof(FastThrowPickPostfix)));
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("Could not patch Fast Grenade Throw's grenade pick: " + ex.Message);
+            }
+        }
+
+        private static void FastThrowPickPostfix(Player player, ref ThrowWeap __result)
+        {
+            if (!ClaymoreIds.IsClaymore(__result) || player?.InventoryController == null)
+            {
+                return;
+            }
+
+            // The same list Fast Grenade Throw picked from (its own search included), minus claymores.
+            __result = player.InventoryController.GetThrowablePriorityGrenadesList()?
+                .FirstOrDefault(grenade => !ClaymoreIds.IsClaymore(grenade));
+            Plugin.LogDebug($"Fast Grenade Throw picked a claymore; throwing {(__result == null ? "nothing" : __result.ShortName.Localized())} instead");
+        }
+
+        private static bool QuickThrowPrefix(Player __instance, ThrowWeap throwWeap, Callback<IQuickGrenadeThrowController> callback)
+        {
+            if (!__instance.IsYourPlayer || !ClaymoreIds.IsClaymore(throwWeap))
+            {
+                return true;
+            }
+
+            Plugin.LogDebug("Refused a quick throw of a claymore");
+            callback?.Invoke(new Result<IQuickGrenadeThrowController> { Error = "A claymore cannot be quick-thrown" });
+            return false;
         }
 
         private static bool GetPlantingKitPrefix(Player.BaseGrenadeHandsController __instance, out PlantingKit plantingKit, ref bool __result)
@@ -110,12 +177,13 @@ namespace Claymores.Client.Patches
 
         // Seconds after the draw starts by which each step towards placement must have happened. The vanilla
         // steps wait on the F-1's animation events (draw complete, idle reached), about 4 s in all; the carry's
-        // own draw is over long before that, and the F-1 animations underneath are never seen.
-        private const float DrawDoneBy = 1.2f;
-        private const float IdleBy = 1.3f;
-        private const float PlacementOpenBy = 1.8f;
+        // own draw is over long before that, and the F-1 animations underneath are never seen. Placement opens
+        // as the carry's draw move ends.
+        private const float DrawDoneBy = ClaymoreCarry.DrawTime;
+        private const float IdleBy = DrawDoneBy + 0.05f;
+        private const float PlacementOpenBy = DrawDoneBy + 0.1f;
 
-        /// <summary>Your own claymore: moves the draw on into placement mode on a fixed schedule, about 2 s in all.</summary>
+        /// <summary>Your own claymore: moves the draw on into placement mode as the carry's draw move ends.</summary>
         private static IEnumerator HurryIntoPlacement(Player.GrenadeHandsController controller)
         {
             float start = Time.time;
@@ -452,11 +520,11 @@ namespace Claymores.Client.Patches
 
         /// <summary>
         /// The host's check of a claymore line: the same rule as the placing client's preview (see
-        /// <see cref="TripLineFan.LineBlocker"/>), plus vanilla's 20 cm height limit.
+        /// <see cref="TripLineFan.LineBlocker"/>), plus vanilla's 20 cm height limit if the server's HeightCheck is on.
         /// </summary>
         private static bool HostLineValid(Vector3 from, Vector3 to, out string reason)
         {
-            if (Mathf.Abs(to.y - from.y) > TripLineFan.MaxHeightDifference)
+            if (!TripLineFan.HeightAllowed(from, to))
             {
                 reason = $"height difference {Mathf.Abs(to.y - from.y):0.00} m";
                 return false;

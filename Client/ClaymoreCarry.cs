@@ -40,7 +40,7 @@ namespace Claymores.Client
         private static readonly Vector3 LoweredOffset = new Vector3(0f, -0.34f, -0.06f);
 
         // Draw: pulled up one-handed from the bottom right of the screen, the left hand joining at the end.
-        private const float DrawTime = 0.6f;
+        internal const float DrawTime = 0.6f;
         private const float LeftHandJoinsAt = 0.55f; // fraction of the draw
         private static readonly Vector3 DrawStartOffset = new Vector3(0.3f, -0.36f, -0.06f);
         private static readonly Vector3 DrawStartEuler = new Vector3(20f, -30f, 30f);

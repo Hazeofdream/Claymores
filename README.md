@@ -22,9 +22,11 @@ Both parts are required. With Fika, every player needs the client plugin, and so
 ## Using it
 
 1. Take the claymore in hand. It goes straight into placement mode, and you don't need a planting kit.
-2. Aim at the ground. A ghost of the mine follows your aim and faces away from you, with its trip lines drawn. The preview is green when the spot is valid.
+2. Aim at the ground. A ghost of the mine follows your aim and faces away from you, with its trip lines drawn. The preview is green when the spot is valid. A spot right in front of a wall is allowed here, since you can turn the mine away from the wall in the next step. The ground the lines run to may be higher or lower than the mine, unless the server's `HeightCheck` is on.
 3. **Fire** to lock the mine in place. Then aim to swing the trip lines around it. **Alt-fire** unlocks the mine so you can move it.
-4. **Fire** again to place it. Your character kneels and places the mine.
+4. **Fire** again to place it. Your character kneels and places the mine. If the mine still faces something closer than 0.8 m, or a line is blocked, it is refused and says why.
+
+With the client option **Placement > Hold to place** on, steps 3 and 4 are one move: press and hold **Fire** to lock the mine, aim to turn it while holding, and release **Fire** to place it.
 5. As soon as it is placed (or once `ArmingDelaySeconds` has passed, if you set one), the mine goes off when someone walks into a line (or, in laser mode, stands between the beams), shoots the mine itself, or sets off an explosion close to it. Shooting a line does nothing. Before it fires, look at the mine to disarm it (it drops as loot, unless `CanBeDisarmed` is false); that takes as long as disarming a tripwire, and less with a multitool. If you placed it, you can instead pick it straight back into your inventory, instantly (unless `CanBePickedUp` is false).
 
 The grenade hotkey never draws a claymore.
@@ -44,6 +46,7 @@ The server sends these settings to the client plugin when the game starts, so ev
   - `Hand rotation`: an extra rotation for the hands, mirrored for the left hand.
   - `Placement position`: where the mine is held up to while you place it.
   - `View bob`: strength of the walking bob and look sway (0 turns it off).
+- **Placement**: `Hold to place` (off by default) locks the mine while fire is held and places it on release, instead of fire to lock and fire again to place.
 
 ## How it works
 

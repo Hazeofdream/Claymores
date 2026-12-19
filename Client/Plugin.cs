@@ -8,8 +8,10 @@ using UnityEngine;
 
 namespace Claymores.Client
 {
-    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.4")]
+    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.5")]
     [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
+    // Loaded first when present, so its grenade pick can be patched (see HandsPatches).
+    [BepInDependency("com.vultify.fastgrenadethrow", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
@@ -24,6 +26,7 @@ namespace Claymores.Client
         internal static ConfigEntry<Vector3> HandRotation;
         internal static ConfigEntry<Vector3> PlacePosition;
         internal static ConfigEntry<float> CarryBobbing;
+        internal static ConfigEntry<bool> HoldToPlace;
         internal static ConfigEntry<bool> DebugLogging;
 
         /// <summary>Informational log line, written only with Debug > Verbose logging on. Warnings and errors always are.</summary>
@@ -63,6 +66,10 @@ namespace Claymores.Client
             CarryBobbing = Config.Bind("Two-handed carry", "View bob", 1f,
                 new ConfigDescription("Strength of the walking bob and look sway while carrying (0 turns it off).",
                     new AcceptableValueRange<float>(0f, 2f)));
+
+            HoldToPlace = Config.Bind("Placement", "Hold to place", false,
+                "On: press and hold fire to lock the claymore's spot, aim to turn it while holding, release fire to place it. " +
+                "Off: fire to lock the spot, aim to turn it, fire again to place it. Alt-fire unlocks the spot either way (applied live).");
 
             DebugLogging = Config.Bind("Debug", "Verbose logging", false,
                 "Write informational messages to the log: settings received, tripwire pool set up, what set a claymore off, " +
