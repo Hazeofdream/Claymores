@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace Claymores.Client
 {
-    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.5")]
+    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.6")]
     [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
     // Loaded first when present, so its grenade pick can be patched (see HandsPatches).
     [BepInDependency("com.vultify.fastgrenadethrow", BepInDependency.DependencyFlags.SoftDependency)]
@@ -88,7 +88,10 @@ namespace Claymores.Client
             Apply("two-handed carry", () => ClaymoreCarry.Apply(harmony));
             Apply("sound", () => SoundPatches.Apply(harmony));
             Apply("interaction", () => InteractionPatches.Apply(harmony));
-            Apply("debug trace", () => ClaymoreTrace.Apply(harmony));
+
+            // The trace's hooks are only in place while verbose logging is on.
+            Apply("debug trace", ClaymoreTrace.Refresh);
+            DebugLogging.SettingChanged += (_, __) => Apply("debug trace", ClaymoreTrace.Refresh);
         }
 
         private static void Apply(string what, Action patch)

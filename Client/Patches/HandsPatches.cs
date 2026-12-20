@@ -68,7 +68,8 @@ namespace Claymores.Client.Patches
             harmony.Patch(AccessTools.PropertyGetter(typeof(EFT.InventoryLogic.Operations.AbstractOperation), nameof(EFT.InventoryLogic.Operations.AbstractOperation.Items)),
                 postfix: new HarmonyMethod(typeof(HandsPatches), nameof(ItemsPostfix)));
 
-            // The grenade hotkey picks a random reachable grenade; never let it pick a claymore.
+            // The grenade key draws the grenade selected in the G slot (the grenade menu sets it), or else a random
+            // reachable one; never let the random pick be a claymore.
             MethodInfo filter = AccessTools.GetDeclaredMethods(typeof(PlayerInputTranslator))
                 .FirstOrDefault(m => m.ReturnType == typeof(bool) && m.GetParameters().Length == 1 &&
                                      m.GetParameters()[0].ParameterType == typeof(ThrowWeap));
@@ -572,12 +573,24 @@ namespace Claymores.Client.Patches
             }
         }
 
-        private static void GrenadeHotkeyFilterPostfix(ThrowWeap __0, ref bool __result)
+        private static readonly AccessTools.FieldRef<PlayerInputTranslator, Player> InputPlayerRef =
+            AccessTools.FieldRefAccess<PlayerInputTranslator, Player>("_player");
+
+        /// <summary>
+        /// Which reachable grenades the grenade key counts. It stops at once when it counts none, before it even looks
+        /// at the selected grenade, so a claymore chosen in the grenade menu still counts: otherwise, with no other
+        /// grenade on you, the key would draw nothing. Any other claymore is left out, so the random pick (when no
+        /// grenade is selected) is never one.
+        /// </summary>
+        private static void GrenadeHotkeyFilterPostfix(PlayerInputTranslator __instance, ThrowWeap __0, ref bool __result)
         {
-            if (__result && ClaymoreIds.IsClaymore(__0))
+            if (!__result || !ClaymoreIds.IsClaymore(__0))
             {
-                __result = false;
+                return;
             }
+
+            ThrowWeap selected = InputPlayerRef(__instance)?.InventoryController?.Inventory?.Equipment?.TopPriorityGrenade;
+            __result = selected == __0;
         }
     }
 }

@@ -13,13 +13,40 @@ namespace Claymores.Client
     /// With Debug > Verbose logging on, writes every step a claymore's hands go through (draw, idle, plant mode,
     /// placing, putting away), every hands switch to or from a claymore with its result, and every inventory
     /// activity that starts or ends (an activity that starts and never ends is what leaves an item "being
-    /// modified"). On a Fika host this covers the other players' copies too. Off, each hook returns at once.
+    /// modified"). On a Fika host this covers the other players' copies too. Its hooks are patched in only while
+    /// verbose logging is on, and taken out again when it is turned off.
     /// </summary>
     internal static class ClaymoreTrace
     {
         private static bool On => Plugin.DebugLogging != null && Plugin.DebugLogging.Value;
 
-        public static void Apply(Harmony harmony)
+        private static Harmony _harmony;
+
+        /// <summary>Patches the trace in or out to match the verbose logging setting.</summary>
+        public static void Refresh()
+        {
+            if (On && _harmony == null)
+            {
+                _harmony = new Harmony("com.claymores.mon50.client.trace");
+                try
+                {
+                    Apply(_harmony);
+                }
+                catch
+                {
+                    _harmony.UnpatchSelf();
+                    _harmony = null;
+                    throw;
+                }
+            }
+            else if (!On && _harmony != null)
+            {
+                _harmony.UnpatchSelf();
+                _harmony = null;
+            }
+        }
+
+        private static void Apply(Harmony harmony)
         {
             var step = new HarmonyMethod(typeof(ClaymoreTrace), nameof(StepPrefix));
             Type hands = typeof(Player.GrenadeHandsController);
@@ -62,6 +89,14 @@ namespace Claymores.Client
                 }
             }
 
+            // The grenade menu (hold the grenade key and scroll): what it lists, what was chosen, and the draw.
+            harmony.Patch(AccessTools.Method(typeof(EFT.UI.GrenadeSelector), nameof(EFT.UI.GrenadeSelector.ShowGrenades)),
+                postfix: new HarmonyMethod(typeof(ClaymoreTrace), nameof(MenuShownPostfix)));
+            harmony.Patch(AccessTools.Method(typeof(EFT.UI.GrenadeSelector), nameof(EFT.UI.GrenadeSelector.SetResult)),
+                prefix: new HarmonyMethod(typeof(ClaymoreTrace), nameof(MenuResultPrefix)));
+            harmony.Patch(AccessTools.Method(typeof(Player), nameof(Player.SetInHands), new[] { typeof(ThrowWeap), typeof(Callback<IGrenadeController>) }),
+                prefix: new HarmonyMethod(typeof(ClaymoreTrace), nameof(SetGrenadeInHandsPrefix)));
+
             harmony.Patch(AccessTools.Method(typeof(ItemController), nameof(ItemController.ProcessActivity)),
                 postfix: new HarmonyMethod(typeof(ClaymoreTrace), nameof(ActivityPostfix)));
         }
@@ -76,7 +111,8 @@ namespace Claymores.Client
                 {
                     Player owner = Traverse.Create(input).Field("_player").GetValue<Player>();
                     ThrowWeap top = owner?.InventoryController?.Inventory?.Equipment?.TopPriorityGrenade;
-                    if (owner != null && (ClaymoreIds.IsClaymore(top) || IsClaymore(owner.HandsController?.Item)))
+                    if (owner != null && (ClaymoreIds.IsClaymore(top) || IsClaymore(owner.HandsController?.Item) ||
+                                          (owner.InventoryController?.GetThrowablePriorityGrenadesList()?.Any(IsClaymore) ?? false)))
                     {
                         Write(owner, $"quick grenade key: top-priority grenade {Name(top)}, hands {Describe(owner.HandsController)}");
                     }
@@ -90,6 +126,48 @@ namespace Claymores.Client
                 string args = __args == null || __args.Length == 0 ? "" :
                     " (" + string.Join(", ", __args.Select(a => a is Delegate ? "callback" : a?.ToString() ?? "null")) + ")";
                 Write(controller._player, $"{step}{args}; {Describe(controller)}");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("Claymore trace failed: " + ex.Message);
+            }
+        }
+
+        private static void MenuShownPostfix(EFT.UI.GrenadeSelector __instance, ThrowWeap priorityGrenade, InventoryController inventoryController)
+        {
+            if (!On) return;
+            try
+            {
+                var listed = inventoryController?.GetThrowablePriorityGrenadesList() ?? new List<ThrowWeap>();
+                Plugin.Log.LogInfo($"[Claymore trace] grenade menu opened: slot shows {Name(priorityGrenade)}, " +
+                                   $"lists {listed.Count}: [{string.Join(", ", listed.Select(g => Name(g)))}]");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("Claymore trace failed: " + ex.Message);
+            }
+        }
+
+        private static void MenuResultPrefix(EFT.UI.GrenadeSelector __instance, ThrowWeap result)
+        {
+            if (!On || !__instance.IsShown) return;
+            Plugin.Log.LogInfo($"[Claymore trace] grenade menu closed: chose {Name(result)}");
+        }
+
+        private static void SetGrenadeInHandsPrefix(Player __instance, ThrowWeap throwWeap, ref Callback<IGrenadeController> callback)
+        {
+            if (!On) return;
+            try
+            {
+                Player player = __instance;
+                string what = $"{Name(player.HandsController?.Item)} -> {Name(throwWeap)}";
+                Write(player, $"grenade drawn by the menu, {what}; {Describe(player.HandsController)}");
+                Callback<IGrenadeController> original = callback;
+                callback = result =>
+                {
+                    Write(player, result.Failed ? $"menu draw {what} failed: {result.Error}" : $"menu draw {what} done");
+                    original?.Invoke(result);
+                };
             }
             catch (Exception ex)
             {

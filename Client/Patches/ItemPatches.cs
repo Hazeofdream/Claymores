@@ -135,9 +135,9 @@ namespace Claymores.Client.Patches
                     () => TripLineFan.LineCount(S()) <= 1
                         ? $"1 {(S().Trigger.IsLaser ? "laser" : "wire")}"
                         : $"{TripLineFan.LineCount(S())} {(S().Trigger.IsLaser ? "lasers" : "wires")}, {S().Trigger.TripLineSpreadDegrees:0}° fan"),
-                Row(EClaymoreAttributeId.ArmingDelay, "Arming delay",
-                    () => S().Trigger.ArmingDelaySeconds,
-                    () => Seconds(S().Trigger.ArmingDelaySeconds)),
+                Row(EClaymoreAttributeId.ArmingDelay, "Arming time",
+                    () => ClaymoreRig.ArmingSeconds(S()),
+                    () => Seconds(ClaymoreRig.ArmingSeconds(S()))),
                 Row(EItemAttributeId.ExplosionDelay, "Fuse time",
                     () => S().Trigger.FuseTimeSeconds,
                     () => Seconds(S().Trigger.FuseTimeSeconds)),

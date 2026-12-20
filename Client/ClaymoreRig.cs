@@ -33,6 +33,17 @@ namespace Claymores.Client
         private const float BodyCenterHeight = 0.135f;
         private const float InteractionRadius = 0.22f;
 
+        // The placement animation: the mine settles onto its legs, then its trip lines run out.
+        private const float SettleSeconds = 0.35f;
+        private const float UnspoolSeconds = 0.6f;
+
+        /// <summary>
+        /// Seconds from placement until the trip lines are out and the claymore is live: the server's arming
+        /// delay, but never shorter than the placement animation.
+        /// </summary>
+        public static float ArmingSeconds(ClaymoreSettings settings) =>
+            Mathf.Max(settings.Trigger.ArmingDelaySeconds, SettleSeconds + UnspoolSeconds);
+
         public bool Active { get; private set; }
         public float ArmedAt { get; private set; }
         public bool Armed => Active && Time.time >= ArmedAt;
@@ -84,7 +95,7 @@ namespace Claymores.Client
             var settings = ClaymoreSettings.Current;
             ClaymorePosition = tripwire.ToPosition;
             Facing = TripLineFan.Horizontal(tripwire.FromPosition - tripwire.ToPosition, Vector3.forward);
-            ArmedAt = Time.time + settings.Trigger.ArmingDelaySeconds;
+            ArmedAt = Time.time + ArmingSeconds(settings);
 
             bool laser = settings.Trigger.IsLaser;
             bool mainVisible = TripLineFan.MainLineVisible(settings);
@@ -154,13 +165,14 @@ namespace Claymores.Client
                 BuildBody();
             }
 
-            if (laser)
-            {
-                _cone = StartCoroutine(WatchCone());
-            }
-
+            // Only the host decides what sets a claymore off: on a Fika client a trigger does nothing.
             if (IsHost())
             {
+                if (laser)
+                {
+                    _cone = StartCoroutine(WatchCone());
+                }
+
                 _lineWatch = StartCoroutine(WatchLines());
             }
 
@@ -486,8 +498,9 @@ namespace Claymores.Client
         }
 
         /// <summary>
-        /// The placement animation in the world: the mine settles onto its legs, then the trip lines run out
-        /// from the fuse to their ends (or the lasers fade in).
+        /// The placement animation in the world: the mine settles onto its legs, then, once the arming delay has
+        /// nearly passed, the trip lines run out from the fuse to their ends (or the lasers fade in), reaching
+        /// them just as the claymore arms.
         /// </summary>
         private IEnumerator Deploy(Transform claymorePivot)
         {
@@ -507,7 +520,7 @@ namespace Claymores.Client
                 wire.line.gameObject.SetActive(false);
             }
 
-            const float settle = 0.35f;
+            const float settle = SettleSeconds;
             for (float t = 0f; t < settle && body != null; t += Time.deltaTime)
             {
                 float k = t / settle;
@@ -524,7 +537,12 @@ namespace Claymores.Client
                 body.localRotation = restRotation;
             }
 
-            const float unspool = 0.6f;
+            const float unspool = UnspoolSeconds;
+            while (Time.time < ArmedAt - unspool)
+            {
+                yield return null;
+            }
+
             Vector3 fuse = claymorePivot.position;
             foreach (var wire in _wires) wire.line.gameObject.SetActive(true);
             foreach (var laser in _lasers) laser.enabled = true;

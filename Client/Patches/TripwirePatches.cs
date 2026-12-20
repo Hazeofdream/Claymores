@@ -172,7 +172,7 @@ namespace Claymores.Client.Patches
         private static void ExplosionPostfix(IExplosiveItem grenadeItem, Vector3 explosionPosition)
         {
             float radius = ClaymoreSettings.Current.Trigger.ExplosionTriggerRadius;
-            if (radius <= 0f || grenadeItem == null || grenadeItem.IsDummy || ClaymoreRig.All.Count == 0) return;
+            if (radius <= 0f || grenadeItem == null || grenadeItem.IsDummy || ClaymoreRig.All.Count == 0 || !ClaymoreRig.IsHost()) return;
 
             try
             {

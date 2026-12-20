@@ -31,8 +31,8 @@ public record TriggerSettings
     /// <summary>Prong spread: angle between the outermost trip lines, in degrees (0 to 170). Ignored when TripLineCount is 1.</summary>
     public double TripLineSpreadDegrees { get; init; } = 50;
 
-    /// <summary>Seconds after placement before the claymore can be tripped. 0: armed as soon as it is placed.</summary>
-    public double ArmingDelaySeconds { get; init; } = 0;
+    /// <summary>Arming time: seconds after placement before the trip lines (wires or lasers) run out and the claymore can be tripped. They finish running out as it arms. Values under about 1 second (including 0) use the placement animation's length.</summary>
+    public double ArmingDelaySeconds { get; init; } = 1;
 
     /// <summary>Fuse time: seconds between the line being tripped and the detonation (0 to 60).</summary>
     public double FuseTimeSeconds { get; init; } = 0.01;

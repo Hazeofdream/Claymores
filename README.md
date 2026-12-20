@@ -19,6 +19,8 @@ BepInEx\plugins\Claymores\Claymores.Client.dll
 
 Both parts are required. With Fika, every player needs the client plugin, and so does the headless client if you use one: the host checks and carries out every placement.
 
+With Fika, every game in the raid must run the same Claymores version: the host, the headless client and every player. The host checks placements, decides what sets a claymore off and syncs it to everyone else. A game that is missing the plugin, or runs another version, falls out of step with the others: a player's hands get stuck when drawing or placing a claymore, its lines don't show or don't match, and pick-ups and disarms don't sync. Update all of them together.
+
 ## Using it
 
 1. Take the claymore in hand. It goes straight into placement mode, and you don't need a planting kit.
@@ -27,7 +29,7 @@ Both parts are required. With Fika, every player needs the client plugin, and so
 4. **Fire** again to place it. Your character kneels and places the mine. If the mine still faces something closer than 0.8 m, or a line is blocked, it is refused and says why.
 
 With the client option **Placement > Hold to place** on, steps 3 and 4 are one move: press and hold **Fire** to lock the mine, aim to turn it while holding, and release **Fire** to place it.
-5. As soon as it is placed (or once `ArmingDelaySeconds` has passed, if you set one), the mine goes off when someone walks into a line (or, in laser mode, stands between the beams), shoots the mine itself, or sets off an explosion close to it. Shooting a line does nothing. Before it fires, look at the mine to disarm it (it drops as loot, unless `CanBeDisarmed` is false); that takes as long as disarming a tripwire, and less with a multitool. If you placed it, you can instead pick it straight back into your inventory, instantly (unless `CanBePickedUp` is false).
+5. The mine settles, then its wires run out (or its lasers fade in). It arms the moment they are fully out: about a second after placing it, or after the server's `ArmingDelaySeconds` if that is longer, with the lines staying hidden until shortly before. Once armed, the mine goes off when someone walks into a line (or, in laser mode, stands between the beams), shoots the mine itself, or sets off an explosion close to it. Shooting a line does nothing. Before it fires, look at the mine to disarm it (it drops as loot, unless `CanBeDisarmed` is false); that takes as long as disarming a tripwire, and less with a multitool. If you placed it, you can instead pick it straight back into your inventory, instantly (unless `CanBePickedUp` is false).
 
 The grenade hotkey never draws a claymore.
 
