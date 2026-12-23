@@ -89,6 +89,10 @@ namespace Claymores.Client
                 }
             }
 
+            // Looking at a claymore: whether the aim reaches its interaction sphere (logged on change).
+            harmony.Patch(AccessTools.Method(typeof(Player), nameof(Player.TripwireInteractionRaycast)),
+                prefix: new HarmonyMethod(typeof(ClaymoreTrace), nameof(TripwireRaycastPrefix)));
+
             // The grenade menu (hold the grenade key and scroll): what it lists, what was chosen, and the draw.
             harmony.Patch(AccessTools.Method(typeof(EFT.UI.GrenadeSelector), nameof(EFT.UI.GrenadeSelector.ShowGrenades)),
                 postfix: new HarmonyMethod(typeof(ClaymoreTrace), nameof(MenuShownPostfix)));
@@ -126,6 +130,28 @@ namespace Claymores.Client
                 string args = __args == null || __args.Length == 0 ? "" :
                     " (" + string.Join(", ", __args.Select(a => a is Delegate ? "callback" : a?.ToString() ?? "null")) + ")";
                 Write(controller._player, $"{step}{args}; {Describe(controller)}");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("Claymore trace failed: " + ex.Message);
+            }
+        }
+
+        private static string _lastRaycast;
+
+        private static void TripwireRaycastPrefix(Player __instance, UnityEngine.GameObject interactive)
+        {
+            if (!On || !__instance.IsYourPlayer) return;
+            try
+            {
+                var trigger = interactive != null ? interactive.GetComponent<EFT.SynchronizableObjects.TripwireInteractionTrigger>() : null;
+                string seen = trigger == null || ClaymoreRig.ActiveOn(trigger.Tripwire) == null
+                    ? null
+                    : $"aim on claymore {trigger.Tripwire.ObjectId}'s interaction sphere, " +
+                      $"{(trigger.DistanceCheck(__instance.Position) ? "within reach" : "out of reach")}, state {trigger.Tripwire.TripwireState}";
+                if (seen == _lastRaycast) return;
+                _lastRaycast = seen;
+                Write(__instance, seen ?? "aim off the claymore");
             }
             catch (Exception ex)
             {

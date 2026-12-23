@@ -184,6 +184,14 @@ namespace Claymores.Client
             }
 
             _deploy = StartCoroutine(Deploy(claymorePivot));
+
+            if (Plugin.DebugLogging.Value)
+            {
+                var interaction = tripwire._interactionCollider;
+                Plugin.LogDebug($"Claymore {tripwire.ObjectId} set up in {Singleton<GameWorld>.Instance?.GetType().Name}: " +
+                                $"placed by {tripwire.PlacerPlayerId}, state {tripwire.TripwireState}, at {ClaymorePosition}, " +
+                                $"interaction sphere {(interaction == null ? "missing" : interaction.gameObject.activeInHierarchy && interaction.enabled ? "on" : "off")}");
+            }
         }
 
         private void BuildExtraLine(int index, TripLineFan.Line line, Transform claymorePivot, bool laser)

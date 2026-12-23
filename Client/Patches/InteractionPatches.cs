@@ -92,6 +92,8 @@ namespace Claymores.Client.Patches
                     state.Actions.Add(TimedAction(owner, tripwire, DisarmName, "Tripwire/Interaction/DisablingText{0:F1}".Localized()));
                 }
             }
+            Plugin.LogDebug($"Claymore {tripwire.ObjectId} actions offered: [{string.Join(", ", state.Actions.Select(a => a.Name))}] " +
+                            $"(state {tripwire.TripwireState}, placed by {tripwire.PlacerPlayerId}, you are {owner.Player.ProfileId})");
             __result = state;
         }
 
