@@ -18,7 +18,7 @@
 
   <PropertyGroup>
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
-    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 4.1.6</SPTPath>
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 5</SPTPath>
     <Deploy Condition="'$(Deploy)' == ''">false</Deploy>
     <SkipBundle Condition="'$(SkipBundle)' == ''">false</SkipBundle>
     <Python Condition="'$(Python)' == ''">python</Python>

@@ -12,14 +12,12 @@ namespace Claymores.Client
     /// </summary>
     internal static class LineMeshes
     {
-        private static readonly AccessTools.FieldRef<TripwireProceduralMesh, float> PreviousLength =
-            AccessTools.FieldRefAccess<TripwireProceduralMesh, float>("_previousTotalLength");
 
         public static void Rebuild(TripwireProceduralMesh line, Vector3 from, Vector3 to, bool forceRotate)
         {
             if (line == null) return;
             line.SetPosition(from, to);
-            PreviousLength(line) = -1f;
+            line._previousTotalLength = -1f;
             line.UpdateMeshIfNeeded(forceRotate);
         }
 
@@ -65,7 +63,7 @@ namespace Claymores.Client
         /// <summary>Makes the next vanilla UpdateMeshIfNeeded rebuild the mesh, whatever its length.</summary>
         public static void Invalidate(TripwireProceduralMesh line)
         {
-            if (line != null) PreviousLength(line) = -1f;
+            if (line != null) line._previousTotalLength = -1f;
         }
     }
 }

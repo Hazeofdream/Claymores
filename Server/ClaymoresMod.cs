@@ -21,8 +21,8 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "Claymores";
     public string Author { get; init; } = "Haze_of_dream";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.0.6");
-    public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
+    public SemanticVersioning.Version Version { get; init; } = new("1.0.7");
+    public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.0");
     public List<string>? Incompatibilities { get; init; }
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
     public string? Url { get; init; }
@@ -224,7 +224,9 @@ public class ClaymoresMod(
                 CanPlantOnGround = true,
                 CanBeHiddenDuringThrow = true,
                 PlayFuzeSound = false,
+                // The game's items carry two fuse fields; EFT 1.3.5 reads the lowercase one.
                 ExplDelay = Math.Clamp(config.Trigger.FuseTimeSeconds, 0.0, 60.0),
+                explDelay = Math.Clamp(config.Trigger.FuseTimeSeconds, 0.0, 60.0),
                 MinExplosionDistance = full,
                 MaxExplosionDistance = radius,
                 FragmentsCount = Math.Max(0, explosion.ShrapnelCount),

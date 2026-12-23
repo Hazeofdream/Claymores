@@ -1,9 +1,10 @@
 using System;
 using System.Reflection;
-using System.Runtime.CompilerServices;
+using System.Collections.Generic;
 using EFT;
 using EFT.CameraControl;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using RootMotion.FinalIK;
 using UnityEngine;
 
@@ -45,22 +46,29 @@ namespace Claymores.Client
             public float PlaceTime = -1f;
         }
 
-        private static readonly ConditionalWeakTable<Player, State> States = new ConditionalWeakTable<Player, State>();
+        // Keyed by the player's instance id: a game object's managed wrapper is not always the same object.
+        private static readonly Dictionary<int, State> States = new Dictionary<int, State>();
         private static bool _failed;
 
-        public static void Apply(Harmony harmony)
+        public static void Apply()
         {
             // Fika runs other players' copies through its own visual pass, not Player.VisualPass.
             MethodInfo lateUpdate = AccessTools.DeclaredMethod(AccessTools.TypeByName("Fika.Core.Main.Players.ObservedPlayer"), "LateUpdate");
             if (lateUpdate != null)
             {
-                harmony.Patch(lateUpdate, postfix: new HarmonyMethod(typeof(ClaymoreCarryThirdPerson), nameof(ObservedLateUpdatePostfix)));
+                Patching.Enable(new ObservedLateUpdatePostfixPatch(lateUpdate));
             }
         }
 
-        private static void ObservedLateUpdatePostfix(Player __instance)
+        private sealed class ObservedLateUpdatePostfixPatch : TargetPatch
         {
-            Update(__instance);
+            public ObservedLateUpdatePostfixPatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void ObservedLateUpdatePostfix(Player __instance)
+            {
+                Update(__instance);
+            }
         }
 
         public static void Update(Player player)
@@ -79,10 +87,13 @@ namespace Claymores.Client
 
         private static void Carry(Player player)
         {
-            var hands = player.HandsController as Player.GrenadeHandsController;
+            var hands = player.HandsController.As<Player.GrenadeHandsController>();
             bool holding = hands != null && Plugin.CarryEnabled.Value && ClaymoreIds.IsClaymore(hands.Item) &&
                            player.HealthController != null && player.HealthController.IsAlive;
-            State state = States.GetOrCreateValue(player);
+            if (!States.TryGetValue(player.GetInstanceID(), out State state))
+            {
+                States[player.GetInstanceID()] = state = new State();
+            }
             if (!holding || hands != state.Controller)
             {
                 if (state.Mesh != null) HandsPose.ResetToBase(state.Mesh);
@@ -99,7 +110,7 @@ namespace Claymores.Client
             if (mesh == null || !player.IsVisible) return;
             if (CameraManager.Instance != null && CameraManager.Instance.Distance(player.Transform.position) > MaxDistance) return;
 
-            LimbIK[] limbs = ClaymoreCarry.LimbsRef(player);
+            LimbIK[] limbs = player._limbs;
             if (limbs == null || limbs.Length < 2 || limbs[0] == null || limbs[1] == null) return;
 
             float dt = Time.deltaTime;

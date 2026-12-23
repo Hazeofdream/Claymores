@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using Comfort.Common;
@@ -6,6 +7,7 @@ using EFT.Ballistics;
 using EFT.PrefabSettings;
 using EFT.SynchronizableObjects;
 using HarmonyLib;
+using SPTushonka.Reflection.Il2Cpp;
 using UnityEngine;
 
 namespace Claymores.Client
@@ -18,10 +20,10 @@ namespace Claymores.Client
     /// </summary>
     public class ClaymoreRig : MonoBehaviour
     {
-        private static readonly AccessTools.FieldRef<TripwireSynchronizableObject, TripwireVisual> GrenadeVisualRef =
-            AccessTools.FieldRefAccess<TripwireSynchronizableObject, TripwireVisual>("_grenadeVisual");
-        private static readonly AccessTools.FieldRef<TripwireSynchronizableObject, Transform> SecondPivotRef =
-            AccessTools.FieldRefAccess<TripwireSynchronizableObject, Transform>("_secondStakePivot");
+        public ClaymoreRig(IntPtr pointer) : base(pointer)
+        {
+        }
+
 
         private static Material _laserMaterial;
 
@@ -99,7 +101,7 @@ namespace Claymores.Client
 
             bool laser = settings.Trigger.IsLaser;
             bool mainVisible = TripLineFan.MainLineVisible(settings);
-            Transform claymorePivot = SecondPivotRef(tripwire) != null ? SecondPivotRef(tripwire) : tripwire._secondStake.transform;
+            Transform claymorePivot = tripwire._secondStakePivot != null ? tripwire._secondStakePivot : tripwire._secondStake.transform;
 
             // Only the wires are drawn: no stake under the claymore, no peg at the far end of a line.
             Stakes.SetHidden(tripwire._firstStake, true);
@@ -170,26 +172,26 @@ namespace Claymores.Client
             {
                 if (laser)
                 {
-                    _cone = StartCoroutine(WatchCone());
+                    _cone = StartCoroutine(WatchCone().ToIl2Cpp());
                 }
 
-                _lineWatch = StartCoroutine(WatchLines());
+                _lineWatch = StartCoroutine(WatchLines().ToIl2Cpp());
             }
 
             // The vanilla timer turns the tripwire back into loot after a while; the claymore uses its own lifetime.
             tripwire.StopInertTimer();
             if (settings.Trigger.LifetimeSeconds > 0f)
             {
-                _lifetime = StartCoroutine(Expire(settings.Trigger.LifetimeSeconds));
+                _lifetime = StartCoroutine(Expire(settings.Trigger.LifetimeSeconds).ToIl2Cpp());
             }
 
-            _deploy = StartCoroutine(Deploy(claymorePivot));
+            _deploy = StartCoroutine(Deploy(claymorePivot).ToIl2Cpp());
 
             if (Plugin.DebugLogging.Value)
             {
                 var interaction = tripwire._interactionCollider;
-                Plugin.LogDebug($"Claymore {tripwire.ObjectId} set up in {Singleton<GameWorld>.Instance?.GetType().Name}: " +
-                                $"placed by {tripwire.PlacerPlayerId}, state {tripwire.TripwireState}, at {ClaymorePosition}, " +
+                Plugin.LogDebug($"Claymore {tripwire.ObjectId} set up in {Singleton<GameWorld>.Instance?.TypeName()}: " +
+                                $"placed by {tripwire.PlacerRaidId}, state {tripwire.TripwireState}, at {ClaymorePosition}, " +
                                 $"interaction sphere {(interaction == null ? "missing" : interaction.gameObject.activeInHierarchy && interaction.enabled ? "on" : "off")}");
             }
         }
@@ -324,7 +326,7 @@ namespace Claymores.Client
                     continue;
                 }
 
-                List<Player> players = Singleton<GameWorld>.Instance.AllAlivePlayersList;
+                var players = Singleton<GameWorld>.Instance.AllAlivePlayersList;
                 for (int i = players.Count - 1; i >= 0; i--)
                 {
                     Player player = players[i];
@@ -354,7 +356,7 @@ namespace Claymores.Client
         /// </summary>
         internal static bool IsHost()
         {
-            return Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance.GetType().Name != "FikaClientGameWorld";
+            return Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance.TypeName() != "FikaClientGameWorld";
         }
 
         /// <summary>
@@ -374,7 +376,7 @@ namespace Claymores.Client
                     continue;
                 }
 
-                List<Player> players = Singleton<GameWorld>.Instance.AllAlivePlayersList;
+                var players = Singleton<GameWorld>.Instance.AllAlivePlayersList;
                 for (int i = players.Count - 1; i >= 0; i--)
                 {
                     Player player = players[i];
@@ -512,7 +514,7 @@ namespace Claymores.Client
         /// </summary>
         private IEnumerator Deploy(Transform claymorePivot)
         {
-            TripwireVisual visual = GrenadeVisualRef(_tripwire);
+            TripwireVisual visual = _tripwire._grenadeVisual;
             Transform body = visual != null ? visual.transform : null;
             Vector3 restLocal = body != null ? body.localPosition : Vector3.zero;
             Quaternion restRotation = body != null ? body.localRotation : Quaternion.identity;

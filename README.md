@@ -1,4 +1,4 @@
-# Claymores (SPT 4.1.6)
+# Claymores (SPT 5.0)
 
 Adds a placeable **MON-50 directional mine**, the Russian Claymore, built from the MON-50 model the game already uses on Ground Zero.
 
@@ -16,6 +16,8 @@ Copy the contents of `Claymores-1.0.0.zip` (or `dist\`) into the SPT folder:
 SPT_Runtime\user\mods\Claymores\          server mod, bundle (config.json is created on first start)
 BepInEx\plugins\Claymores\Claymores.Client.dll
 ```
+
+This version is for SPT 5.0 (EFT 1.3.5). The SPT 4.1 version is on the `master` branch; the two can't be swapped, since both the plugin and the bundle are built for one game version.
 
 Both parts are required. With Fika, every player needs the client plugin, and so does the headless client if you use one: the host checks and carries out every placement.
 
@@ -65,7 +67,7 @@ The server sends these settings to the client plugin when the game starts, so ev
 
 ## Building
 
-Requirements: .NET SDK 10, and Python 3 with `UnityPy`, `Pillow` and `numpy` for the bundle and icon steps.
+Requirements: .NET SDK 10, and Python 3 with `UnityPy`, `Pillow` and `numpy` for the bundle and icon steps. The client compiles against the SPT 5 install (`BepInEx\interop`, `BepInEx\core`, `BepInEx\plugins\sptushonka`) and uses SPT's IL2CPP analyzer from the NuGet cache (`sptushonka.analyzers.il2cpp`). The bundle step reads the game files of the install it builds for; its asset IDs per game build are in `GAME_BUILDS` in `tools\bundle-build\build_claymore_bundle.py`.
 
 From the repository root (`Claymores.csproj` drives the bundle, server and client builds):
 

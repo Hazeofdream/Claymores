@@ -1,10 +1,12 @@
 using System;
+using System.Reflection;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using EFT;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using RootMotion.FinalIK;
 using UnityEngine;
 using HandsIdling = EFT.Player.GrenadeHandsController.Idling;
@@ -74,8 +76,6 @@ namespace Claymores.Client
         private static bool _hasLastCamera;
         private static bool _failed;
 
-        internal static readonly AccessTools.FieldRef<Player, LimbIK[]> LimbsRef =
-            AccessTools.FieldRefAccess<Player, LimbIK[]>("_limbs");
 
         private static readonly Dictionary<Transform, HandAxes> Axes = new Dictionary<Transform, HandAxes>();
 
@@ -109,26 +109,133 @@ namespace Claymores.Client
         private const float StoreThumbsAfter = 0.5f;
         private const float SaveThumbsAfter = 1f;
 
-        public static void Apply(Harmony harmony)
+        // This frame's carry, worked out at VisualPass. In EFT 1.3.5 three steps follow it, all inside your
+        // player's EndLocalSceneIkLateUpdate: the batched arm IK, its post-batch step (which poses the left hand's
+        // fingers to the weapon), and the first-person FOV step, which squashes the arms and the hands hierarchy
+        // towards the camera (the claymore with it). The claymore is placed at VisualPass and left to that squash,
+        // as in 0.16.9; the arms are then solved again onto where it is drawn, and the fingers are put back.
+        private static Player _player;
+        private static int _poseFrame = -1;
+        private static int _preFovFrame = -1;
+        private static int _regripFrame = -1;
+        private static ThumbMode _thumbs;
+        private static Vector3 _viewOffset;   // the claymore's centre, in view space
+        private static Quaternion _viewFrame; // the carry frame, relative to the camera
+        private static float _poseWeight;
+        private static float _leftReach;
+        private static readonly Transform[] _handBones = new Transform[2];
+        private static readonly Vector3[] _wristTargets = new Vector3[2];
+        // The game's solver weights (position, rotation, maintain rotation), put back when the carry ends.
+        private static readonly IKSolverLimb[] _savedSolvers = new IKSolverLimb[2];
+        private static readonly Vector3[] _savedWeights = new Vector3[2];
+        // Each hand's finger and thumb joints, and their local rotations as posed at VisualPass.
+        private static readonly Transform[][] _digits = new Transform[2][];
+        private static readonly Quaternion[][] _digitPose = new Quaternion[2][];
+        // Solver passes after the FOV squash: one pass leaves the wrist a few centimetres off in a squashed arm.
+        private const int SquashedSolves = 4;
+
+        // Verbose: one traced frame shortly after each draw, and a few while running, logging how far the wrists,
+        // the claymore, the weapon root and the camera have moved at each step after the claymore was placed.
+        private const int TraceAfterFrames = 30;
+        private const int RunTraces = 3;
+        private static int _traceFrame = -1;
+        private static int _framesHeld;
+        private static int _runTracesLeft = RunTraces;
+        private static float _nextRunTrace;
+        private static Vector3 _refMesh, _refRoot, _refCamera;
+
+        public static void Apply()
         {
-            harmony.Patch(AccessTools.Method(typeof(Player), nameof(Player.VisualPass)),
-                postfix: new HarmonyMethod(typeof(ClaymoreCarry), nameof(VisualPassPostfix)));
-            ClaymoreCarryThirdPerson.Apply(harmony);
+            Patching.Enable(new VisualPassPostfixPatch(AccessTools.Method(typeof(Player), nameof(Player.VisualPass))));
+            MethodInfo fov = AccessTools.Method(typeof(Player), nameof(Player.ExecuteLocalSceneFovBatch));
+            Patching.Enable(new FovBatchPrefixPatch(fov));
+            Patching.Enable(new FovBatchPostfixPatch(fov));
+            Patching.Enable(new SceneIkEndPostfixPatch(AccessTools.Method(typeof(Player), nameof(Player.EndLocalSceneIkLateUpdate))));
+            ClaymoreCarryThirdPerson.Apply();
         }
 
-        private static void VisualPassPostfix(Player __instance)
+        private sealed class FovBatchPrefixPatch : TargetPatch
         {
-            if (__instance == null) return;
-            // Everyone else, and yourself when not in first person: the body-anchored third-person carry.
-            if (!__instance.IsYourPlayer || !__instance.FirstPersonPointOfView)
-            {
-                ClaymoreCarryThirdPerson.Update(__instance);
-            }
+            public FovBatchPrefixPatch(MethodBase target) : base(target) { }
 
-            if (_failed || !__instance.IsYourPlayer) return;
+            /// <summary>
+            /// Before the first FOV step after your player's VisualPass (the one that squashes your player), once
+            /// the arm IK steps are done: the claymore and the arms back where VisualPass put them, in case those
+            /// steps moved them, and the fingers posed on the game's hand pose.
+            /// </summary>
+            [PatchPrefix]
+            private static void FovBatchPrefix()
+            {
+                if (_poseFrame != Time.frameCount || _preFovFrame == Time.frameCount) return;
+                _preFovFrame = Time.frameCount;
+                Run("before ExecuteLocalSceneFovBatch", FinishPose);
+            }
+        }
+
+        private sealed class FovBatchPostfixPatch : TargetPatch
+        {
+            public FovBatchPostfixPatch(MethodBase target) : base(target) { }
+
+            /// <summary>After that same FOV step (later ones, for other players, leave yours alone).</summary>
+            [PatchPostfix]
+            private static void FovBatchPostfix()
+            {
+                if (_poseFrame != Time.frameCount || _regripFrame == Time.frameCount || _preFovFrame != Time.frameCount) return;
+                _regripFrame = Time.frameCount;
+                Regrip("after ExecuteLocalSceneFovBatch");
+            }
+        }
+
+        private sealed class SceneIkEndPostfixPatch : TargetPatch
+        {
+            public SceneIkEndPostfixPatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void SceneIkEndPostfix(Player player)
+            {
+                if (_poseFrame != Time.frameCount || player == null || !player.IsYourPlayer) return;
+                if (_preFovFrame == Time.frameCount)
+                {
+                    Regrip("after our player's EndLocalSceneIkLateUpdate");
+                }
+                else
+                {
+                    // No FOV step this frame: finish the pose here instead.
+                    _preFovFrame = Time.frameCount;
+                    Run("after our player's EndLocalSceneIkLateUpdate (no FOV step)", FinishPose);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The claymore and the arms where VisualPass put them, then the thumbs and the left hand's fingers. The
+        /// fingers are posed here, not at VisualPass: like 0.16.9 did before VisualPass ended, EFT 1.3.5 puts the
+        /// hands on the held item's grip pose (HandPoser), but in the post-batch step, after VisualPass. The
+        /// right hand's grip on the F-1 is what the left hand mirrors; the animation alone holds the fingers open.
+        /// </summary>
+        private static void FinishPose()
+        {
+            PlaceMesh();
+            Grip(1);
+            PoseDigits(_thumbs);
+        }
+
+        /// <summary>After the FOV squash: the arms onto the claymore where it is drawn now, and the fingers back as posed.</summary>
+        private static void Regrip(string step) => Run(step, () =>
+        {
+            Grip(_poseWeight >= 1f ? SquashedSolves : 1);
+            RestoreDigits();
+        });
+
+        /// <summary>Runs one of the later passes, traced on a traced frame; an error turns the carry off.</summary>
+        private static void Run(string step, Action pass)
+        {
+            if (_failed || _poseFrame != Time.frameCount || _mesh == null || _player == null) return;
             try
             {
-                Update(__instance);
+                if (Tracing) Checkpoint(step);
+                pass();
+                MarkReference();
             }
             catch (Exception ex)
             {
@@ -137,9 +244,140 @@ namespace Claymores.Client
             }
         }
 
+        /// <summary>Whether this frame is being traced (verbose logging).</summary>
+        internal static bool Tracing => _traceFrame == Time.frameCount;
+
+        /// <summary>Whether these are the bones of the player whose carry is traced.</summary>
+        internal static bool IsCarrier(PlayerBones bones)
+        {
+            if (bones == null || _player == null) return false;
+            PlayerBones own = _player.PlayerBones;
+            return own != null && own.Pointer == bones.Pointer;
+        }
+
+        /// <summary>Verbose, on a traced frame: how far things have moved since the claymore was last placed.</summary>
+        internal static void Checkpoint(string step)
+        {
+            if (!Tracing || _mesh == null || _player == null) return;
+            try
+            {
+                Transform cam = _player.CameraPosition;
+                Vector3 meshMove = Quaternion.Inverse(cam.rotation) * (_mesh.position - _refMesh);
+                string line = $"Carry trace, frame {Time.frameCount}, {step}: wrists {WristError()} from the grips; since placed, " +
+                              $"the claymore moved {meshMove.magnitude:0.000} m (view space right {meshMove.x:0.000}, up {meshMove.y:0.000}, " +
+                              $"forward {meshMove.z:0.000}), the weapon root {Vector3.Distance(RootPosition(), _refRoot):0.000} m, " +
+                              $"the camera {Vector3.Distance(cam.position, _refCamera):0.000} m; {Reach(0, "left")}, {Reach(1, "right")}; " +
+                              $"fingers turned up to {DigitDrift(0):0}° (left) and {DigitDrift(1):0}° (right) from their pose";
+                Plugin.Log.LogInfo(line);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("Carry trace failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>Takes where things are now as the reference for the trace.</summary>
+        private static void MarkReference()
+        {
+            if (!Tracing) return;
+            _refMesh = _mesh.position;
+            _refRoot = RootPosition();
+            _refCamera = _player.CameraPosition.position;
+        }
+
+        private static Vector3 RootPosition()
+        {
+            PlayerBones bones = _player.PlayerBones;
+            Transform root = bones != null ? bones.Weapon_Root_Anim : null;
+            return root != null ? root.position : Vector3.zero;
+        }
+
+        /// <summary>Picks the frames to trace: one once the draw has settled, and a few while running.</summary>
+        private static void ScheduleTrace(Player player, Phase phase)
+        {
+            Vector3 velocity = player.Velocity;
+            float speed = new Vector2(velocity.x, velocity.z).magnitude;
+            bool settled = _framesHeld == TraceAfterFrames;
+            bool running = speed > 3f && phase == Phase.Hold && _drawTime >= DrawTime && _runTracesLeft > 0 && Time.time >= _nextRunTrace;
+            if (!settled && !running) return;
+            if (running)
+            {
+                _runTracesLeft--;
+                _nextRunTrace = Time.time + 2f;
+            }
+            _traceFrame = Time.frameCount;
+            Plugin.Log.LogInfo($"Carry trace, frame {_traceFrame}: {(running ? "running" : "settled after the draw")}, {speed:0.0} m/s");
+            Plugin.StartCoroutine(TraceEndOfFrame());
+        }
+
+        private static System.Collections.IEnumerator TraceEndOfFrame()
+        {
+            yield return new WaitForEndOfFrame();
+            Checkpoint("at the end of the frame");
+        }
+
+        /// <summary>The arm's length (upper arm plus forearm) against how far its wrist target is from the shoulder.</summary>
+        private static string Reach(int index, string side)
+        {
+            LimbIK[] limbs = _player._limbs;
+            if (limbs == null || limbs.Length <= index || limbs[index] == null) return side + " arm unknown";
+            IKSolverLimb solver = limbs[index].solver;
+            Vector3 shoulder = solver.bone1.transform.position, elbow = solver.bone2.transform.position, wrist = solver.bone3.transform.position;
+            float length = Vector3.Distance(shoulder, elbow) + Vector3.Distance(elbow, wrist);
+            return $"{side} arm {length:0.000} m long, its target {Vector3.Distance(shoulder, _wristTargets[index]):0.000} m away";
+        }
+
+        /// <summary>The most any finger or thumb joint of a hand has turned since it was posed, in degrees.</summary>
+        private static float DigitDrift(int side)
+        {
+            Transform[] joints = _digits[side];
+            Quaternion[] pose = _digitPose[side];
+            if (joints == null || pose == null) return 0f;
+            float most = 0f;
+            for (int i = 0; i < joints.Length; i++)
+            {
+                most = Mathf.Max(most, Quaternion.Angle(joints[i].localRotation, pose[i]));
+            }
+            return most;
+        }
+
+        private static string WristError()
+        {
+            if (_handBones[0] == null || _handBones[1] == null) return "unknown";
+            return $"{Vector3.Distance(_handBones[0].position, _wristTargets[0]):0.000} m (left) and " +
+                   $"{Vector3.Distance(_handBones[1].position, _wristTargets[1]):0.000} m (right)";
+        }
+
+        private sealed class VisualPassPostfixPatch : TargetPatch
+        {
+            public VisualPassPostfixPatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void VisualPassPostfix(Player __instance)
+            {
+                if (__instance == null) return;
+                // Everyone else, and yourself when not in first person: the body-anchored third-person carry.
+                if (!__instance.IsYourPlayer || !__instance.FirstPersonPointOfView)
+                {
+                    ClaymoreCarryThirdPerson.Update(__instance);
+                }
+
+                if (_failed || !__instance.IsYourPlayer) return;
+                try
+                {
+                    Update(__instance);
+                }
+                catch (Exception ex)
+                {
+                    _failed = true;
+                    Plugin.Log.LogError("Two-handed claymore carry disabled after an error: " + ex);
+                }
+            }
+        }
+
         private static void Update(Player player)
         {
-            var hands = player.HandsController as Player.GrenadeHandsController;
+            var hands = player.HandsController.As<Player.GrenadeHandsController>();
             bool active = hands != null && Plugin.CarryEnabled.Value && player.FirstPersonPointOfView &&
                           ClaymoreIds.IsClaymore(hands.Item);
 
@@ -219,43 +457,133 @@ namespace Claymores.Client
 
             // Start from the animated pose every frame so the blend (and the vanilla placement) stay intact.
             HandsPose.ResetToBase(_mesh);
+            _poseFrame = -1;
             if (_weight <= 0f) return;
-            float w = Mathf.SmoothStep(0f, 1f, _weight);
 
-            // Where the claymore is carried: in front of the camera, upright, front facing away.
-            Quaternion frame = cam.rotation * carryTilt * Quaternion.Euler(bobEuler * bobScale);
-            Vector3 center = cam.position + cam.rotation * (carryOffset + bobOffset * bobScale);
+            // Where the claymore is carried, relative to the camera: in front of it, upright, front facing away.
+            _player = player;
+            _poseWeight = Mathf.SmoothStep(0f, 1f, _weight);
+            _viewOffset = carryOffset + bobOffset * bobScale;
+            _viewFrame = carryTilt * Quaternion.Euler(bobEuler * bobScale);
+            _leftReach = leftReach;
+            _poseFrame = Time.frameCount;
+
+            ThumbMode thumbs = hands.CurrentOperation.Is<Player.GrenadeHandsController.SpawnOperation>() ? ThumbMode.Settled
+                : hands.CurrentOperation.Is<HandsIdling>() && _placeTime < 0f && _lowered <= 0f && _drawTime >= DrawTime && _poseWeight >= 1f
+                    ? ThumbMode.AimAndStore
+                    : ThumbMode.Aim;
+            _settledFor = thumbs == ThumbMode.AimAndStore ? _settledFor + dt : 0f;
+            if (thumbs == ThumbMode.AimAndStore && _settledFor < StoreThumbsAfter) thumbs = ThumbMode.Aim;
+
+            _framesHeld++;
+            if (Plugin.DebugLogging.Value) ScheduleTrace(player, phase);
+            _thumbs = thumbs;
+            PlaceMesh();
+            Grip(1);
+            MarkReference();
+            if (Tracing) Checkpoint("placed at VisualPass");
+        }
+
+        /// <summary>Puts the claymore in front of the camera, from this frame's carry.</summary>
+        private static void PlaceMesh()
+        {
+            Transform cam = _player.CameraPosition;
+            float w = _poseWeight;
+            HandsPose.ResetToBase(_mesh);
+
+            Quaternion frame = cam.rotation * _viewFrame;
+            Vector3 center = cam.position + cam.rotation * _viewOffset;
             Quaternion carryRotation = frame * Upright;
             float scale = Mathf.Abs(_mesh.lossyScale.z);
             Vector3 carryPosition = center - carryRotation * new Vector3(0f, 0f, MeshCenterZ * scale);
 
             _mesh.SetPositionAndRotation(Vector3.Lerp(_mesh.position, carryPosition, w),
                 Quaternion.Slerp(_mesh.rotation, carryRotation, w));
+        }
 
-            // Hands on the sides of where the model actually is this frame.
+        /// <summary>Solves both arms onto the sides of the claymore, where it is now.</summary>
+        /// <param name="solves">Solver passes; more than one only helps in an arm squashed by the FOV step.</param>
+        private static void Grip(int solves)
+        {
+            LimbIK[] limbs = _player._limbs;
+            if (limbs == null || limbs.Length < 2) return;
+            Transform cam = _player.CameraPosition;
+            Quaternion frame = cam.rotation * _viewFrame;
             Quaternion meshRotation = _mesh.rotation;
             Vector3 right = meshRotation * Vector3.down;   // mesh -Y
             Vector3 forward = meshRotation * Vector3.left; // mesh -X
             Vector3 up = meshRotation * Vector3.forward;   // mesh +Z
             Vector3 leftGrip = _mesh.TransformPoint(new Vector3(GripBack, MeshHalfWidth, MeshCenterZ));
             Vector3 rightGrip = _mesh.TransformPoint(new Vector3(GripBack, -MeshHalfWidth, MeshCenterZ));
+            Vector3 leftStowed = cam.position + cam.rotation * LeftHandStowed;
+
+            _handBones[0] = SolveArm(limbs[0], true, leftGrip, right, forward, up, frame, _poseWeight, leftStowed, _leftReach, solves);
+            _handBones[1] = SolveArm(limbs[1], false, rightGrip, -right, forward, up, frame, _poseWeight, Vector3.zero, 1f, solves);
+        }
+
+        /// <summary>
+        /// Aims the thumbs at the back face and gives the left hand the right hand's finger curl, then keeps the
+        /// result, which the pass after the FOV step puts back.
+        /// </summary>
+        private static void PoseDigits(ThumbMode thumbs)
+        {
+            Transform leftPalm = _handBones[0], rightPalm = _handBones[1];
+            float w = _poseWeight;
             Vector3 leftThumb = _mesh.TransformPoint(new Vector3(BackFaceX, MeshHalfWidth - ThumbInset, MeshCenterZ + ThumbRaise));
             Vector3 rightThumb = _mesh.TransformPoint(new Vector3(BackFaceX, -MeshHalfWidth + ThumbInset, MeshCenterZ + ThumbRaise));
-
-            LimbIK[] limbs = LimbsRef(player);
-            if (limbs == null || limbs.Length < 2) return;
-            Vector3 leftStowed = cam.position + cam.rotation * LeftHandStowed;
-            ThumbMode thumbs = hands.CurrentOperation is Player.GrenadeHandsController.SpawnOperation ? ThumbMode.Settled
-                : hands.CurrentOperation is HandsIdling && _placeTime < 0f && _lowered <= 0f && _drawTime >= DrawTime && w >= 1f
-                    ? ThumbMode.AimAndStore
-                    : ThumbMode.Aim;
-            _settledFor = thumbs == ThumbMode.AimAndStore ? _settledFor + dt : 0f;
-            if (thumbs == ThumbMode.AimAndStore && _settledFor < StoreThumbsAfter) thumbs = ThumbMode.Aim;
-            Solve(limbs[0], true, leftGrip, leftThumb, right, forward, up, frame, w, leftStowed, leftReach, thumbs);
-            Solve(limbs[1], false, rightGrip, rightThumb, -right, forward, up, frame, w, Vector3.zero, 1f, thumbs);
+            PoseThumb(leftPalm, true, leftThumb, w, _leftReach, thumbs);
+            PoseThumb(rightPalm, false, rightThumb, w, 1f, thumbs);
 
             // The grenade animations only curl the right hand's fingers; give the left hand the mirror image.
-            MirrorFingers(limbs[1].solver.bone3.transform, limbs[0].solver.bone3.transform, right, w * leftReach);
+            MirrorFingers(rightPalm, leftPalm, _mesh.rotation * Vector3.down, w * _leftReach);
+            SaveDigits(0, leftPalm, true);
+            SaveDigits(1, rightPalm, false);
+        }
+
+        private static void SaveDigits(int side, Transform palm, bool left)
+        {
+            if (palm == null || !TryGetAxes(palm, left, out HandAxes axes))
+            {
+                _digits[side] = null;
+                return;
+            }
+            Transform[] joints = _digits[side];
+            if (joints == null)
+            {
+                var list = new List<Transform>();
+                foreach (Transform joint in axes.Thumb)
+                {
+                    if (joint != null) list.Add(joint);
+                }
+                foreach (Transform[] finger in FingerChains(palm))
+                {
+                    foreach (Transform joint in finger)
+                    {
+                        if (joint != null) list.Add(joint);
+                    }
+                }
+                joints = _digits[side] = list.ToArray();
+                _digitPose[side] = new Quaternion[joints.Length];
+            }
+            Quaternion[] pose = _digitPose[side];
+            for (int i = 0; i < joints.Length; i++)
+            {
+                pose[i] = joints[i].localRotation;
+            }
+        }
+
+        private static void RestoreDigits()
+        {
+            for (int side = 0; side < 2; side++)
+            {
+                Transform[] joints = _digits[side];
+                Quaternion[] pose = _digitPose[side];
+                if (joints == null || pose == null) continue;
+                for (int i = 0; i < joints.Length; i++)
+                {
+                    joints[i].localRotation = pose[i];
+                }
+            }
         }
 
         /// <summary>
@@ -418,31 +746,30 @@ namespace Claymores.Client
         /// <summary>Held from the draw on; placed with the scripted move; lowered out of view when put away.</summary>
         internal static Phase PhaseOf(Player.GrenadeHandsController hands)
         {
-            switch (hands.CurrentOperation)
+            // Asked of the game's runtime: C# type patterns don't see an operation's real type under IL2CPP.
+            var operation = hands.CurrentOperation;
+            if (operation == null) return Phase.None;
+            if (operation.Is<Player.GrenadeHandsController.SpawnOperation>() || operation.Is<HandsIdling>()) return Phase.Hold;
+            var plant = operation.As<HandsPlantOperation>();
+            if (plant != null)
             {
-                case Player.GrenadeHandsController.SpawnOperation _:
-                case HandsIdling _:
-                    return Phase.Hold;
-                case HandsPlantOperation plant:
-                    return plant.PlantOperationState == HandsPlantOperation.EPlantOperationState.Planting ||
-                           plant.PlantOperationState == HandsPlantOperation.EPlantOperationState.Planted
-                        ? Phase.Place
-                        : Phase.Hold;
-                case Player.GrenadeHandsController.Remove _:
-                    return Phase.Lower;
-                default:
-                    return Phase.None;
+                return plant.PlantOperationState == HandsPlantOperation.EPlantOperationState.Planting ||
+                       plant.PlantOperationState == HandsPlantOperation.EPlantOperationState.Planted
+                    ? Phase.Place
+                    : Phase.Hold;
             }
+            return operation.Is<Player.GrenadeHandsController.Remove>() ? Phase.Lower : Phase.None;
         }
 
         /// <param name="inward">From this hand towards the claymore: the direction the palm faces.</param>
-        private static void Solve(LimbIK limb, bool left, Vector3 grip, Vector3 thumbTarget, Vector3 inward, Vector3 forward, Vector3 up,
-            Quaternion frame, float weight, Vector3 stowed, float reach, ThumbMode thumbs)
+        /// <returns>The palm bone, or null when this hand cannot be posed.</returns>
+        private static Transform SolveArm(LimbIK limb, bool left, Vector3 grip, Vector3 inward, Vector3 forward, Vector3 up,
+            Quaternion frame, float weight, Vector3 stowed, float reach, int solves)
         {
-            if (limb == null) return;
+            if (limb == null) return null;
             IKSolverLimb solver = limb.solver;
             Transform palm = solver.bone3.transform;
-            if (palm == null || !TryGetAxes(palm, left, out HandAxes axes)) return;
+            if (palm == null || !TryGetAxes(palm, left, out HandAxes axes)) return null;
 
             Vector3 euler = Plugin.HandRotation.Value + new Vector3(HandPitch, 0f, 0f);
             if (left) euler = new Vector3(euler.x, -euler.y, -euler.z);
@@ -457,19 +784,34 @@ namespace Claymores.Client
 
             Quaternion rotation = tweak * Quaternion.LookRotation(forward, inward) * Quaternion.Inverse(axes.Basis);
 
-            float positionWeight = solver.IKPositionWeight;
-            float rotationWeight = solver.IKRotationWeight;
-            float maintainWeight = solver.maintainRotationWeight;
+            // EFT 1.3.5 solves the arms again after VisualPass, in one batch for all players, towards the F-1's
+            // hand markers. The solver is left at weight 0, which keeps that batch off the arms. The game's own
+            // weights are put back on release.
+            int index = left ? 0 : 1;
+            if (_savedSolvers[index] == null)
+            {
+                _savedSolvers[index] = solver;
+                _savedWeights[index] = new Vector3(solver.IKPositionWeight, solver.IKRotationWeight, solver.maintainRotationWeight);
+            }
             solver.maintainRotationWeight = 0f;
             solver.IKPosition = wrist;
             solver.IKRotation = rotation;
             solver.IKPositionWeight = weight;
             solver.IKRotationWeight = weight;
-            solver.Update();
-            solver.IKPositionWeight = positionWeight;
-            solver.IKRotationWeight = rotationWeight;
-            solver.maintainRotationWeight = maintainWeight;
+            for (int i = 0; i < solves; i++)
+            {
+                solver.Update();
+            }
+            solver.IKPositionWeight = 0f;
+            solver.IKRotationWeight = 0f;
+            _wristTargets[index] = wrist;
+            return palm;
+        }
 
+        /// <summary>Aims the thumb at the claymore's back face, or (drawing) gives it the settled pose.</summary>
+        private static void PoseThumb(Transform palm, bool left, Vector3 thumbTarget, float weight, float reach, ThumbMode thumbs)
+        {
+            if (palm == null || !TryGetAxes(palm, left, out HandAxes axes)) return;
             int side = left ? 0 : 1;
             Quaternion[] settled = SettledThumbs[side];
             if (thumbs == ThumbMode.Settled && settled != null && settled.Length == axes.Thumb.Length)
@@ -700,6 +1042,33 @@ namespace Claymores.Client
             _weight = 0f;
             _lowered = 0f;
             _settledFor = 0f;
+            _player = null;
+            _poseFrame = -1;
+            _handBones[0] = null;
+            _handBones[1] = null;
+            _digits[0] = _digits[1] = null;
+            _digitPose[0] = _digitPose[1] = null;
+            _preFovFrame = -1;
+            _traceFrame = -1;
+            _framesHeld = 0;
+            _runTracesLeft = RunTraces;
+            _nextRunTrace = 0f;
+            for (int i = 0; i < _savedSolvers.Length; i++)
+            {
+                IKSolverLimb solver = _savedSolvers[i];
+                _savedSolvers[i] = null;
+                if (solver == null) continue;
+                try
+                {
+                    solver.IKPositionWeight = _savedWeights[i].x;
+                    solver.IKRotationWeight = _savedWeights[i].y;
+                    solver.maintainRotationWeight = _savedWeights[i].z;
+                }
+                catch (Exception)
+                {
+                    // The player is gone with its solvers.
+                }
+            }
         }
     }
 }

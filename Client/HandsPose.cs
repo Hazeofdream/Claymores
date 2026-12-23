@@ -13,6 +13,10 @@ namespace Claymores.Client
     {
         private class BasePose : MonoBehaviour
         {
+            public BasePose(System.IntPtr pointer) : base(pointer)
+            {
+            }
+
             public Vector3 Position;
             public Quaternion Rotation;
             public Vector3 Scale;
@@ -76,7 +80,8 @@ namespace Claymores.Client
         {
             if (!Singleton<GameWorld>.Instantiated) return;
             Player player = Singleton<GameWorld>.Instance.MainPlayer;
-            if (player?.HandsController is Player.GrenadeHandsController hands && ClaymoreIds.IsClaymore(hands.Item))
+            var hands = player?.HandsController.As<Player.GrenadeHandsController>();
+            if (hands != null && ClaymoreIds.IsClaymore(hands.Item))
             {
                 Apply(hands.ControllerGameObject);
             }

@@ -1,7 +1,8 @@
 using System;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using EFT.InventoryLogic;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace Claymores.Client
@@ -60,6 +61,14 @@ namespace Claymores.Client
 
         public static ClaymoreSettings Current { get; private set; } = new ClaymoreSettings();
 
+        // The server writes the config's own property names; the settings here are public fields.
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
+        {
+            IncludeFields = true,
+            PropertyNameCaseInsensitive = true,
+            NumberHandling = JsonNumberHandling.AllowReadingFromString,
+        };
+
         public static void Load()
         {
             try
@@ -71,7 +80,7 @@ namespace Claymores.Client
                     return;
                 }
 
-                Current = JsonConvert.DeserializeObject<ClaymoreSettings>(json) ?? new ClaymoreSettings();
+                Current = JsonSerializer.Deserialize<ClaymoreSettings>(json, JsonOptions) ?? new ClaymoreSettings();
                 Current.Sanitize();
                 Plugin.LogDebug($"Claymore config: {Current.Trigger.Mode}, range {Current.Trigger.TriggerRange} m, " +
                                    $"{TripLineFan.LineCount(Current)} line(s), fuse {Current.Trigger.FuseTimeSeconds} s, radius {Current.Explosion.Radius} m, " +

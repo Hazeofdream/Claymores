@@ -1,9 +1,11 @@
 using System;
+using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
 using EFT.SynchronizableObjects;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace Claymores.Client.Patches
 {
@@ -24,30 +26,24 @@ namespace Claymores.Client.Patches
     /// </summary>
     public static class NetworkTripwirePatches
     {
-        private static readonly AccessTools.FieldRef<TripwireSynchronizableObject, ThrowWeap> OriginalGrenade =
-            AccessTools.FieldRefAccess<TripwireSynchronizableObject, ThrowWeap>("_originalGrenade");
 
-        public static void Apply(Harmony harmony)
+        public static void Apply()
         {
             var type = typeof(TripwireSynchronizableObject);
-            harmony.Patch(AccessTools.Method(type, nameof(TripwireSynchronizableObject.SetupGrenade)),
-                postfix: new HarmonyMethod(typeof(NetworkTripwirePatches), nameof(SetupGrenadePostfix)));
-            harmony.Patch(AccessTools.Method(type, nameof(TripwireSynchronizableObject.SetGrenadeState)),
-                prefix: new HarmonyMethod(typeof(NetworkTripwirePatches), nameof(SetGrenadeStatePrefix)));
-            harmony.Patch(AccessTools.Method(type, nameof(TripwireSynchronizableObject.Reset)),
-                prefix: new HarmonyMethod(typeof(NetworkTripwirePatches), nameof(ResetPrefix)));
+            Patching.Enable(new SetupGrenadePostfixPatch(AccessTools.Method(type, nameof(TripwireSynchronizableObject.SetupGrenade))));
+            Patching.Enable(new SetGrenadeStatePrefixPatch(AccessTools.Method(type, nameof(TripwireSynchronizableObject.SetGrenadeState))));
+            Patching.Enable(new ResetPrefixPatch(AccessTools.Method(type, nameof(TripwireSynchronizableObject.Reset))));
 
             Type clientWorld = AccessTools.TypeByName("Fika.Core.Main.ClientClasses.FikaClientGameWorld");
             if (clientWorld != null)
             {
-                harmony.Patch(AccessTools.DeclaredMethod(clientWorld, "DeActivateTripwire", new[] { type }),
-                    prefix: new HarmonyMethod(typeof(NetworkTripwirePatches), nameof(ClientDeActivatePrefix)));
+                Patching.Enable(new ClientDeActivatePrefixPatch(AccessTools.DeclaredMethod(clientWorld, "DeActivateTripwire", new[] { type })));
             }
         }
 
         private static bool IsClaymore(TripwireSynchronizableObject tripwire)
         {
-            return tripwire != null && ClaymoreIds.IsClaymore(OriginalGrenade(tripwire));
+            return tripwire != null && ClaymoreIds.IsClaymore(tripwire._originalGrenade);
         }
 
         private static TripwireManager Manager()
@@ -57,49 +53,73 @@ namespace Claymores.Client.Patches
             return Singleton<GameWorld>.Instance.SynchronizableObjectLogicProcessor?.TripwireManager;
         }
 
-        /// <summary>A client registers each claymore it spawns, so Fika's disarm message can find it.</summary>
-        private static void SetupGrenadePostfix(TripwireSynchronizableObject __instance)
+        private sealed class SetupGrenadePostfixPatch : TargetPatch
         {
-            if (ClaymoreRig.IsHost() || !IsClaymore(__instance)) return;
+            public SetupGrenadePostfixPatch(MethodBase target) : base(target) { }
 
-            TripwireManager manager = Manager();
-            if (manager != null && !manager._tripwires.Contains(__instance))
+            /// <summary>A client registers each claymore it spawns, so Fika's disarm message can find it.</summary>
+            [PatchPostfix]
+            private static void SetupGrenadePostfix(TripwireSynchronizableObject __instance)
             {
-                manager.AddTripwire(__instance);
+                if (ClaymoreRig.IsHost() || !IsClaymore(__instance)) return;
+
+                TripwireManager manager = Manager();
+                if (manager != null && !manager._tripwires.Contains(__instance))
+                {
+                    manager.AddTripwire(__instance);
+                }
             }
         }
 
-        /// <summary>A client disarms a claymore it is told about at once, dropping its loot copy.</summary>
-        private static bool ClientDeActivatePrefix(TripwireSynchronizableObject tripwire)
+        private sealed class ClientDeActivatePrefixPatch : TargetPatch
         {
-            if (!IsClaymore(tripwire)) return true;
+            public ClientDeActivatePrefixPatch(MethodBase target) : base(target) { }
 
-            Manager()?.RemoveTripwire(tripwire);
-            if (tripwire.TripwireState == ETripwireState.Wait)
+            /// <summary>A client disarms a claymore it is told about at once, dropping its loot copy.</summary>
+            [PatchPrefix]
+            private static bool ClientDeActivatePrefix(TripwireSynchronizableObject tripwire)
             {
-                Plugin.LogDebug($"Claymore {tripwire.ObjectId} disarmed by the host's message");
-                tripwire.DisableTripwire();
+                if (!IsClaymore(tripwire)) return true;
+
+                Manager()?.RemoveTripwire(tripwire);
+                if (tripwire.TripwireState == ETripwireState.Wait)
+                {
+                    Plugin.LogDebug($"Claymore {tripwire.ObjectId} disarmed by the host's message");
+                    tripwire.DisableTripwire();
+                }
+                return false;
             }
-            return false;
         }
 
-        /// <summary>
-        /// A claymore is set off or disarmed once, from waiting. Vanilla drops the grenade as loot again when
-        /// told twice (the disarm and then the host's state; or a trigger after it already went off).
-        /// </summary>
-        private static bool SetGrenadeStatePrefix(TripwireSynchronizableObject __instance, bool activate)
+        private sealed class SetGrenadeStatePrefixPatch : TargetPatch
         {
-            if (!IsClaymore(__instance) || __instance.TripwireState == ETripwireState.Wait) return true;
+            public SetGrenadeStatePrefixPatch(MethodBase target) : base(target) { }
 
-            Plugin.LogDebug($"Claymore {__instance.ObjectId}: ignored a repeated {(activate ? "trigger" : "disarm")} " +
-                            $"(already {__instance.TripwireState})");
-            return false;
+            /// <summary>
+            /// A claymore is set off or disarmed once, from waiting. Vanilla drops the grenade as loot again when
+            /// told twice (the disarm and then the host's state; or a trigger after it already went off).
+            /// </summary>
+            [PatchPrefix]
+            private static bool SetGrenadeStatePrefix(TripwireSynchronizableObject __instance, bool activate)
+            {
+                if (!IsClaymore(__instance) || __instance.TripwireState == ETripwireState.Wait) return true;
+
+                Plugin.LogDebug($"Claymore {__instance.ObjectId}: ignored a repeated {(activate ? "trigger" : "disarm")} " +
+                                $"(already {__instance.TripwireState})");
+                return false;
+            }
         }
 
-        private static void ResetPrefix(TripwireSynchronizableObject __instance)
+        private sealed class ResetPrefixPatch : TargetPatch
         {
-            if (ClaymoreRig.IsHost() || !Singleton<GameWorld>.Instantiated) return;
-            Singleton<GameWorld>.Instance.SynchronizableObjectLogicProcessor?.TripwireManager?.RemoveTripwire(__instance);
+            public ResetPrefixPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static void ResetPrefix(TripwireSynchronizableObject __instance)
+            {
+                if (ClaymoreRig.IsHost() || !Singleton<GameWorld>.Instantiated) return;
+                Singleton<GameWorld>.Instance.SynchronizableObjectLogicProcessor?.TripwireManager?.RemoveTripwire(__instance);
+            }
         }
     }
 }

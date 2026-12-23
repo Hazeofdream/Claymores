@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Comfort.Common;
+using SPTushonka.Reflection.Il2Cpp;
 using Diz.Jobs;
 using EFT;
 using EFT.SynchronizableObjects;
@@ -35,8 +36,8 @@ namespace Claymores.Client
                         return false;
                     }
 
-                    Task task = data.Source.Task;
-                    return task.IsCompleted && !task.IsFaulted && !task.IsCanceled;
+                    var task = data.Source.Task;
+                    return task != null && task.IsCompleted && !task.IsFaulted && !task.IsCanceled;
                 }
                 catch
                 {
@@ -79,9 +80,11 @@ namespace Claymores.Client
 
             try
             {
-                Task job = Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid,
-                    ObjectsFactory.AssemblyType.Local, new[] { Key }, JobYieldPriority.General);
-                _loading = Watch(job);
+                var keys = new[] { Key }.ToIl2CppList();
+                var job = Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid,
+                    ObjectsFactory.AssemblyType.Local, keys.Cast<Il2CppSystem.Collections.Generic.ICollection<ResourceKey>>(),
+                    JobYieldPriority.General, null, new Il2CppSystem.Threading.CancellationToken());
+                _loading = Watch(job.AsManaged());
             }
             catch (Exception ex)
             {

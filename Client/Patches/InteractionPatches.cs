@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using System.Collections;
 using System.Linq;
 using Comfort.Common;
@@ -7,6 +8,8 @@ using EFT.InventoryLogic;
 using EFT.SynchronizableObjects;
 using EFT.UI;
 using HarmonyLib;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Claymores.Client.Patches
@@ -27,74 +30,81 @@ namespace Claymores.Client.Patches
         private const string DisarmName = "Disarm claymore";
         private const float PickUpTimeout = 3f;
 
-        private static readonly AccessTools.FieldRef<TripwireSynchronizableObject, ThrowWeap> OriginalGrenade =
-            AccessTools.FieldRefAccess<TripwireSynchronizableObject, ThrowWeap>("_originalGrenade");
 
-        public static void Apply(Harmony harmony)
+        public static void Apply()
         {
-            harmony.Patch(AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions),
-                    new[] { typeof(GamePlayerOwner), typeof(TripwireInteractionTrigger) }),
-                postfix: new HarmonyMethod(typeof(InteractionPatches), nameof(TripwireActionsPostfix)));
-            harmony.Patch(AccessTools.Method(typeof(HideoutPlayerOwner), nameof(HideoutPlayerOwner.InteractionsChangedHandler)),
-                postfix: new HarmonyMethod(typeof(InteractionPatches), nameof(HideoutInteractionsPostfix)));
+            Patching.Enable(new TripwireActionsPostfixPatch(AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(TripwireInteractionTrigger) })));
+            Patching.Enable(new HideoutInteractionsPostfixPatch(AccessTools.Method(typeof(HideoutPlayerOwner), nameof(HideoutPlayerOwner.InteractionsChangedHandler))));
         }
 
-        /// <summary>
-        /// The hideout replaces the raid's interaction lookup with its own, which never considers tripwires, so a
-        /// claymore (or any tripwire) there offers no actions. Offer the claymore's when it is what you look at.
-        /// </summary>
-        private static void HideoutInteractionsPostfix(HideoutPlayerOwner __instance)
+        private sealed class HideoutInteractionsPostfixPatch : TargetPatch
         {
-            try
-            {
-                Player player = __instance.Player;
-                if (player == null || player.InteractableObject != null || player.PlaceItemZone != null) return;
+            public HideoutInteractionsPostfixPatch(MethodBase target) : base(target) { }
 
-                TripwireInteractionTrigger trigger = player.TripwireInteractionTrigger;
-                if (trigger == null || ClaymoreRig.ActiveOn(trigger.Tripwire) == null) return;
-
-                AvailableInteractionState state = InteractionContextHelper.GetAvailableActions(__instance, trigger);
-                if (state == null || state.Actions.Count == 0) return;
-                state.InitSelected();
-                __instance.AvailableInteractionState.Value = state;
-            }
-            catch (Exception ex)
+            /// <summary>
+            /// The hideout replaces the raid's interaction lookup with its own, which never considers tripwires, so a
+            /// claymore (or any tripwire) there offers no actions. Offer the claymore's when it is what you look at.
+            /// </summary>
+            [PatchPostfix]
+            private static void HideoutInteractionsPostfix(HideoutPlayerOwner __instance)
             {
-                Plugin.Log.LogError("Could not offer the claymore actions in the hideout: " + ex);
-            }
-        }
-
-        private static void TripwireActionsPostfix(GamePlayerOwner owner, TripwireInteractionTrigger tripwireInteraction,
-            ref AvailableInteractionState __result)
-        {
-            TripwireSynchronizableObject tripwire = tripwireInteraction != null ? tripwireInteraction.Tripwire : null;
-            if (owner == null || ClaymoreRig.ActiveOn(tripwire) == null)
-            {
-                return;
-            }
-
-            var settings = ClaymoreSettings.Current.Trigger;
-            var state = new AvailableInteractionState();
-            if (tripwire.TripwireState == ETripwireState.Wait)
-            {
-                bool own = tripwire.PlacerPlayerId == owner.Player.ProfileId;
-                if (own && settings.CanBePickedUp)
+                try
                 {
-                    state.Actions.Add(new InteractionAction
+                    Player player = __instance.Player;
+                    if (player == null || player.InteractableObject != null || player.PlaceItemZone != null) return;
+
+                    TripwireInteractionTrigger trigger = player.TripwireInteractionTrigger;
+                    if (trigger == null || ClaymoreRig.ActiveOn(trigger.Tripwire) == null) return;
+
+                    AvailableInteractionState state = InteractionContextHelper.GetAvailableActions(__instance, trigger);
+                    if (state == null || state.Actions.Count == 0) return;
+                    state.InitSelected();
+                    __instance.AvailableInteractionState.Value = state;
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log.LogError("Could not offer the claymore actions in the hideout: " + ex);
+                }
+            }
+        }
+
+        private sealed class TripwireActionsPostfixPatch : TargetPatch
+        {
+            public TripwireActionsPostfixPatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void TripwireActionsPostfix(GamePlayerOwner owner, TripwireInteractionTrigger tripwireInteraction,
+                ref AvailableInteractionState __result)
+            {
+                TripwireSynchronizableObject tripwire = tripwireInteraction != null ? tripwireInteraction.Tripwire : null;
+                if (owner == null || ClaymoreRig.ActiveOn(tripwire) == null)
+                {
+                    return;
+                }
+
+                var settings = ClaymoreSettings.Current.Trigger;
+                var state = new AvailableInteractionState();
+                if (tripwire.TripwireState == ETripwireState.Wait)
+                {
+                    bool own = tripwire.PlacerRaidId == owner.Player.RaidId;
+                    if (own && settings.CanBePickedUp)
                     {
-                        Name = PickUpName,
-                        Disabled = false,
-                        Action = () => PickUp(owner, tripwire),
-                    });
+                        state.Actions.Add(new InteractionAction
+                        {
+                            Name = PickUpName,
+                            Disabled = false,
+                            Action = (System.Action)(() => PickUp(owner, tripwire)),
+                        });
+                    }
+                    if (settings.CanBeDisarmed)
+                    {
+                        state.Actions.Add(TimedAction(owner, tripwire, DisarmName, "Tripwire/Interaction/DisablingText{0:F1}".Localized()));
+                    }
                 }
-                if (settings.CanBeDisarmed)
-                {
-                    state.Actions.Add(TimedAction(owner, tripwire, DisarmName, "Tripwire/Interaction/DisablingText{0:F1}".Localized()));
-                }
+                Plugin.LogDebug($"Claymore {tripwire.ObjectId} actions offered: [{string.Join(", ", state.Actions.ToManagedList().Select(a => a.Name))}] " +
+                                $"(state {tripwire.TripwireState}, placed by {tripwire.PlacerRaidId}, you are {owner.Player.RaidId})");
+                __result = state;
             }
-            Plugin.LogDebug($"Claymore {tripwire.ObjectId} actions offered: [{string.Join(", ", state.Actions.Select(a => a.Name))}] " +
-                            $"(state {tripwire.TripwireState}, placed by {tripwire.PlacerPlayerId}, you are {owner.Player.ProfileId})");
-            __result = state;
         }
 
         private static InteractionAction TimedAction(GamePlayerOwner owner, TripwireSynchronizableObject tripwire,
@@ -104,7 +114,7 @@ namespace Claymores.Client.Patches
             {
                 Name = name,
                 Disabled = tripwire.TripwireState != ETripwireState.Wait,
-                Action = () => Run(owner, tripwire, progressText),
+                Action = (System.Action)(() => Run(owner, tripwire, progressText)),
             };
         }
 
@@ -118,19 +128,19 @@ namespace Claymores.Client.Patches
             }
 
             Player player = owner.Player;
-            ThrowWeap claymore = OriginalGrenade(tripwire);
+            ThrowWeap claymore = tripwire._originalGrenade;
             // Disarming makes it inert and drops it as loot (synced like a tripwire's grenade).
             player.TripwireInteraction(tripwire);
             if (claymore != null)
             {
-                Plugin.Instance.StartCoroutine(TakeIntoInventory(player, claymore));
+                Plugin.StartCoroutine(TakeIntoInventory(player, claymore));
             }
         }
 
         private static void Run(GamePlayerOwner owner, TripwireSynchronizableObject tripwire, string progressText)
         {
             Player player = owner.Player;
-            if (!(player.CurrentState is IdlePlayerState))
+            if (!player.CurrentState.Is<IdlePlayerState>())
             {
                 owner.DisplayPreloaderUiNotification("Tripwire/Interaction/MustBeIdle".Localized());
                 return;
@@ -141,18 +151,18 @@ namespace Claymores.Client.Patches
             float time = hasMultiTool ? tripwireSettings.MultitoolDefuseTimeSeconds : tripwireSettings.DefuseTimeSeconds;
 
             // Someone trips or shoots it meanwhile: stop.
-            Action<ETripwireState> onStateChanged = _ =>
+            Il2CppSystem.Action<ETripwireState> onStateChanged = (Action<ETripwireState>)(_ =>
             {
                 player.CurrentManagedState.Cancel();
                 player.StopTripwireInteractionSound(isSuccess: false, hasMultiTool: false);
-            };
+            });
 
             ShowProgress(owner, progressText, time);
-            tripwire.OnStateChanged += onStateChanged;
+            tripwire.add_OnStateChanged(onStateChanged);
             player.PlayTripwireInteractionSound(time, hasMultiTool);
             player.CurrentManagedState.Plant(enabled: true, multitool: true, time, successful =>
             {
-                tripwire.OnStateChanged -= onStateChanged;
+                tripwire.remove_OnStateChanged(onStateChanged);
                 CloseProgress(owner);
                 owner.ClearInteractionState();
                 player.StopTripwireInteractionSound(successful, hasMultiTool);
@@ -194,14 +204,14 @@ namespace Claymores.Client.Patches
                 if (IsLoot(claymore))
                 {
                     var place = ItemManipulator.QuickFindAppropriatePlace(claymore, controller,
-                        new CompoundItem[] { controller.Inventory.Equipment }, ItemManipulator.EMoveItemOrder.PickUp, simulate: true);
+                        controller.Inventory.Equipment.Cast<CompoundItem>().AsIl2CppEnumerable(), ItemManipulator.EMoveItemOrder.PickUp, simulate: true);
                     if (place.Failed || !controller.CanExecute(place.Value))
                     {
                         NotificationManagerClassNotify("No room for the claymore: it was left on the ground");
                         yield break;
                     }
 
-                    controller.RunNetworkTransaction(place.Value, result =>
+                    controller.RunNetworkTransaction(place.Value, (System.Action<IResult>)(result =>
                     {
                         if (result.Failed)
                         {
@@ -209,7 +219,7 @@ namespace Claymores.Client.Patches
                             NotificationManagerClassNotify("Could not pick up the claymore: it was left on the ground");
                         }
                         player.UpdateInteractionCast();
-                    });
+                    }));
                     yield break;
                 }
                 yield return null;
@@ -221,8 +231,8 @@ namespace Claymores.Client.Patches
         private static bool IsLoot(Item item)
         {
             // Planted, it has no owner; dropped, it becomes the root of its own loot controller.
-            ItemController owner = item.Owner as ItemController;
-            return owner != null && !(owner is InventoryController) && owner.RootItem == item;
+            ItemController owner = item.Owner.As<ItemController>();
+            return owner != null && !owner.Is<InventoryController>() && owner.RootItem == item;
         }
 
         private static void NotificationManagerClassNotify(string message)

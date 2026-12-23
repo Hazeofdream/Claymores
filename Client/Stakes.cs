@@ -17,7 +17,7 @@ namespace Claymores.Client
             if (root == null) return;
             foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
             {
-                if (renderer is LineRenderer) continue;
+                if (renderer.Is<LineRenderer>()) continue;
                 if (renderer.GetComponentInParent<TripwireVisual>(true) != null) continue;
                 renderer.forceRenderingOff = hidden;
             }

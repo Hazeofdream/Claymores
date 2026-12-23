@@ -1,21 +1,25 @@
 using System;
+using System.Collections;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using Claymores.Client.Patches;
-using HarmonyLib;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace Claymores.Client
 {
-    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.6")]
-    [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
+    [BepInPlugin("com.hazeofdream.claymores", "Claymores", "1.0.7")]
+    [BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.HardDependency)]
     // Loaded first when present, so its grenade pick can be patched (see HandsPatches).
     [BepInDependency("com.vultify.fastgrenadethrow", BepInDependency.DependencyFlags.SoftDependency)]
-    public class Plugin : BaseUnityPlugin
+    public class Plugin : BasePlugin
     {
-        internal static ManualLogSource Log;
+        internal static new ManualLogSource Log;
         internal static Plugin Instance;
+        private static CoroutineHost _host;
         internal static ConfigEntry<Vector3> HandsOffset;
         internal static ConfigEntry<Vector3> HandsRotation;
         internal static ConfigEntry<float> HandsScale;
@@ -35,10 +39,22 @@ namespace Claymores.Client
             if (DebugLogging != null && DebugLogging.Value) Log.LogInfo(message);
         }
 
-        private void Awake()
+        /// <summary>Runs a coroutine on the plugin's own object, which lives for the whole session.</summary>
+        internal static Coroutine StartCoroutine(IEnumerator routine) => _host.StartCoroutine(routine.ToIl2Cpp());
+
+        internal static void StopCoroutine(Coroutine routine)
         {
-            Log = Logger;
+            if (routine != null && _host != null) _host.StopCoroutine(routine);
+        }
+
+        public override void Load()
+        {
+            Log = base.Log;
             Instance = this;
+
+            // The plugin's own MonoBehaviours (the claymore rig, the coroutine host) must be known to the game first.
+            Il2CppInjection.RegisterAll(typeof(Plugin).Assembly, Log);
+            _host = AddComponent<CoroutineHost>();
 
             HandsOffset = Config.Bind("First person", "Position offset", Vector3.zero,
                 "Extra offset of the claymore in your hands, in metres (applied live).");
@@ -52,7 +68,7 @@ namespace Claymores.Client
 
             CarryEnabled = Config.Bind("Two-handed carry", "Enabled", true,
                 "Carry the claymore in both hands, one on each side, while it is held (applied live).");
-            CarryPosition = Config.Bind("Two-handed carry", "Position", new Vector3(0f, -0.24f, 0.36f),
+            CarryPosition = Config.Bind("Two-handed carry", "Position", new Vector3(0f, -0.18f, 0.36f),
                 "Centre of the carried claymore from the camera, in metres: x right, y up, z forward.");
             CarryRotation = Config.Bind("Two-handed carry", "Rotation", new Vector3(-8f, 0f, 0f),
                 "Rotation of the carried claymore, in degrees, relative to the view (negative x tips the top towards you).");
@@ -78,20 +94,20 @@ namespace Claymores.Client
 
             ClaymoreSettings.Load();
 
-            var harmony = new Harmony("com.claymores.mon50.client");
-            Apply("hands", () => HandsPatches.Apply(harmony));
-            Apply("placement", () => PlacerPatches.Apply(harmony));
-            Apply("tripwire", () => TripwirePatches.Apply(harmony));
-            Apply("tripwire sync", () => NetworkTripwirePatches.Apply(harmony));
-            Apply("shrapnel damage", () => ShrapnelDamagePatches.Apply(harmony));
-            Apply("item", () => ItemPatches.Apply(harmony));
-            Apply("two-handed carry", () => ClaymoreCarry.Apply(harmony));
-            Apply("sound", () => SoundPatches.Apply(harmony));
-            Apply("interaction", () => InteractionPatches.Apply(harmony));
+            Apply("hands", HandsPatches.Apply);
+            Apply("placement", PlacerPatches.Apply);
+            Apply("tripwire", TripwirePatches.Apply);
+            Apply("tripwire sync", NetworkTripwirePatches.Apply);
+            Apply("shrapnel damage", ShrapnelDamagePatches.Apply);
+            Apply("item", ItemPatches.Apply);
+            Apply("two-handed carry", ClaymoreCarry.Apply);
+            Apply("sound", SoundPatches.Apply);
+            Apply("interaction", InteractionPatches.Apply);
 
             // The trace's hooks are only in place while verbose logging is on.
             Apply("debug trace", ClaymoreTrace.Refresh);
             DebugLogging.SettingChanged += (_, __) => Apply("debug trace", ClaymoreTrace.Refresh);
+            ModulePatch.Summarise("Claymores");
         }
 
         private static void Apply(string what, Action patch)
@@ -104,6 +120,14 @@ namespace Claymores.Client
             {
                 Log.LogError($"Claymores: could not apply the {what} patches: {ex}");
             }
+        }
+    }
+
+    /// <summary>The plugin's own object in the game, for its coroutines (a BepInEx 6 plugin is no MonoBehaviour).</summary>
+    public class CoroutineHost : MonoBehaviour
+    {
+        public CoroutineHost(IntPtr pointer) : base(pointer)
+        {
         }
     }
 }

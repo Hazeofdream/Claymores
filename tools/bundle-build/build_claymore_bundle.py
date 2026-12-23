@@ -39,16 +39,22 @@ CONTAINER_PREFIX_OLD = "assets/content/weapons/f1/weapon_grenade_f1"
 CONTAINER_PREFIX_NEW = "assets/content/weapons/claymores/claymore_mon50"
 ROOT_GO_OLD = "weapon_grenade_f1_container"
 
-# sharedassets396.assets path IDs of the MON-50 assets (Unity 2022.3.43f1 build of EFT).
+# Path IDs of the MON-50 assets in sharedassets396.assets, and of the F-1 body material in
+# assets/content/weapons/f1/client_assets.bundle (same shader as the MON-50), per game build.
 SRC_FILE = "sharedassets396.assets"
-SRC_MESH_LOD0 = 74
-SRC_MATERIAL = 2
-SRC_TEX_D = 34
-SRC_TEX_G = 38
-SRC_TEX_N = 54
+GAME_BUILDS = {
+    # EFT 0.16.9 (SPT 4.1), Unity 2022.3.43f1
+    "2022.3": dict(mesh=74, material=2, tex_d=34, tex_g=38, tex_n=54, f1_body=6094142852698048228),
+    # EFT 1.3.5 (SPT 5.0), Unity 6000.5.7f1
+    "6000.5": dict(mesh=22, material=3, tex_d=7, tex_g=8, tex_n=11, f1_body=-6225899280272670471),
+}
 
-# F-1 body material in assets/content/weapons/f1/client_assets.bundle; same shader as the MON-50.
-F1_BODY_MATERIAL = 6094142852698048228
+
+def game_build(unity_version):
+    for prefix, ids in GAME_BUILDS.items():
+        if unity_version.startswith(prefix + "."):
+            return ids
+    raise SystemExit(f"Unknown game build (Unity {unity_version}): add its path IDs to GAME_BUILDS")
 
 BODY_NAMES = {"weapon_greande_f1_LOD0", "weapon_grenade_f1_LOD0", "weapon_grenade_f1_world(Clone)"}
 F1_PART_NAMES = {
@@ -185,10 +191,12 @@ def main():
 
     # Source MON-50 assets (no typetrees in built-in assets; UnityPy uses its TPK database).
     _, src = load_sf(os.path.join(data_dir, SRC_FILE))
-    mesh_tt = src.objects[SRC_MESH_LOD0].read_typetree()
-    mat_src = src.objects[SRC_MATERIAL].read_typetree()
+    ids = game_build(src.unity_version)
+    print(f"Game build: Unity {src.unity_version}")
+    mesh_tt = src.objects[ids["mesh"]].read_typetree()
+    mat_src = src.objects[ids["material"]].read_typetree()
     tex_tts = {}
-    for key, pid in (("D", SRC_TEX_D), ("G", SRC_TEX_G), ("N", SRC_TEX_N)):
+    for key, pid in (("D", ids["tex_d"]), ("G", ids["tex_g"]), ("N", ids["tex_n"])):
         tex_tts[key] = src.objects[pid].read_typetree()
 
     raw = read_res(data_dir, mesh_tt["m_StreamData"])
@@ -205,7 +213,7 @@ def main():
 
     # Types for Material/Texture2D come from the F-1 client_assets bundle (same Unity build).
     _, f1a = load_sf(os.path.join(sa, "assets/content/weapons/f1/client_assets.bundle"))
-    f1_body_mat = f1a.objects[F1_BODY_MATERIAL].read_typetree()
+    f1_body_mat = f1a.objects[ids["f1_body"]].read_typetree()
     f1a_ext = [e.path for e in f1a.externals]
 
     env, sf = load_sf(os.path.join(sa, "assets/content/weapons/f1/weapon_grenade_f1_container.bundle"))

@@ -1,6 +1,8 @@
 using System;
+using System.Reflection;
 using System.Collections.Generic;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace Claymores.Client.Patches
 {
@@ -30,23 +32,28 @@ namespace Claymores.Client.Patches
         // Sound players are pooled with their prefab, so whether one is a claymore's never changes.
         private static readonly Dictionary<int, bool> IsClaymorePlayer = new Dictionary<int, bool>();
 
-        public static void Apply(Harmony harmony)
+        public static void Apply()
         {
-            var prefix = new HarmonyMethod(typeof(SoundPatches), nameof(SoundPrefix));
-            harmony.Patch(AccessTools.Method(typeof(BaseSoundPlayer), nameof(BaseSoundPlayer.SoundEventHandler)), prefix: prefix);
-            harmony.Patch(AccessTools.Method(typeof(BaseSoundPlayer), nameof(BaseSoundPlayer.SoundAtPointEventHandler)), prefix: prefix);
-            harmony.Patch(AccessTools.Method(typeof(BaseSoundPlayer), nameof(BaseSoundPlayer.EventReceiver)), prefix: prefix);
+            Patching.Enable(new SoundPrefixPatch(AccessTools.Method(typeof(BaseSoundPlayer), nameof(BaseSoundPlayer.SoundEventHandler))));
+            Patching.Enable(new SoundPrefixPatch(AccessTools.Method(typeof(BaseSoundPlayer), nameof(BaseSoundPlayer.SoundAtPointEventHandler))));
+            Patching.Enable(new SoundPrefixPatch(AccessTools.Method(typeof(BaseSoundPlayer), nameof(BaseSoundPlayer.EventReceiver))));
         }
 
-        /// <param name="__0">The event name, with or without the "Snd" prefix.</param>
-        private static bool SoundPrefix(BaseSoundPlayer __instance, ref string __0)
+        private sealed class SoundPrefixPatch : TargetPatch
         {
-            if (__instance == null || string.IsNullOrEmpty(__0) || !IsClaymore(__instance)) return true;
+            public SoundPrefixPatch(MethodBase target) : base(target) { }
 
-            string name = __0.StartsWith("Snd", StringComparison.Ordinal) ? __0.Substring(3) : __0;
-            if (Silenced.Contains(name)) return false;
-            if (Replaced.TryGetValue(name, out string replacement)) __0 = replacement;
-            return true;
+            /// <param name="__0">The event name, with or without the "Snd" prefix.</param>
+            [PatchPrefix]
+            private static bool SoundPrefix(BaseSoundPlayer __instance, ref string __0)
+            {
+                if (__instance == null || string.IsNullOrEmpty(__0) || !IsClaymore(__instance)) return true;
+
+                string name = __0.StartsWith("Snd", StringComparison.Ordinal) ? __0.Substring(3) : __0;
+                if (Silenced.Contains(name)) return false;
+                if (Replaced.TryGetValue(name, out string replacement)) __0 = replacement;
+                return true;
+            }
         }
 
         private static bool IsClaymore(BaseSoundPlayer player)

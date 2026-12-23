@@ -4,7 +4,8 @@ using Comfort.Common;
 using EFT;
 using EFT.Ballistics;
 using EFT.InventoryLogic;
-using Systems.Effects;
+using Il2CppInterop.Runtime.Injection;
+using Il2CppSystems.Effects;
 using UnityEngine;
 
 namespace Claymores.Client
@@ -26,7 +27,7 @@ namespace Claymores.Client
         {
             ThrowWeap item = grenade.WeaponSource;
             var settings = ClaymoreSettings.Current;
-            string profileId = grenade.ProfileId;
+            int raidId = grenade.PlayerRaidId;
             IBallisticsCalculator calculator = grenade.Calculator;
 
             if (!string.IsNullOrEmpty(item.ExplosionEffectType))
@@ -39,24 +40,24 @@ namespace Claymores.Client
                 return;
             }
 
-            Singleton<GlobalEventDispatcher>.Instance.GrenadeExplosion(origin, profileId, false, 0f, 0f, grenade.Id);
+            Singleton<GlobalEventDispatcher>.Instance.GrenadeExplosion(origin, raidId, false, 0f, 0f, grenade.Id);
 
             // Blast: everything outside the front cone takes the rear share, the cone takes the front share.
             float rear = settings.Explosion.RearBlastMultiplier;
             float front = settings.Explosion.FrontBlastMultiplier;
             var blast = new BlastOnly(item, rear);
-            blast.Explosion(origin, profileId, calculator, item,
-                () => Grenade.GetDamageInfo(item, profileId, origin, true),
-                front / rear, settings.Explosion.ConeAngleDegrees / 2f, facing, false);
+            blast.Explosion(origin, raidId, calculator, item,
+                (System.Func<DamageInfo>)(() => Grenade.GetDamageInfo(item, raidId, origin, true)),
+                front / rear, settings.Explosion.ConeAngleDegrees / 2f, new Il2CppSystem.Nullable<Vector3>(facing), false);
 
             if (calculator != null && item.FragmentsCount > 0)
             {
-                StaticManager.Instance.StartCoroutine(FireFragments(calculator, item, origin, facing, profileId, settings));
+                Plugin.StartCoroutine(FireFragments(calculator, item, origin, facing, raidId, settings));
             }
         }
 
         private static IEnumerator FireFragments(IBallisticsCalculator calculator, ThrowWeap item, Vector3 origin, Vector3 facing,
-            string profileId, ClaymoreSettings settings)
+            int raidId, ClaymoreSettings settings)
         {
             Ammo ammo = item.CreateFragment();
             if (ammo == null)
@@ -118,7 +119,7 @@ namespace Claymores.Client
             for (int i = 0; i < shots.Count; i++)
             {
                 _fragmentIndex = (_fragmentIndex + 1) & 0x3FFF;
-                calculator.Shoot(ammo, origin + shots[i] * 0.05f, shots[i], 1, profileId, item, Random.Range(0.85f, 1f), _fragmentIndex);
+                calculator.Shoot(ammo, origin + shots[i] * 0.05f, shots[i], 1, raidId, item, Random.Range(0.85f, 1f), _fragmentIndex);
                 if (i % FragmentsPerFrame == FragmentsPerFrame - 1)
                 {
                     yield return null;
@@ -133,13 +134,18 @@ namespace Claymores.Client
         }
 
         /// <summary>The claymore seen as an explosive with no random shrapnel, scaled to the rear blast share.</summary>
-        private sealed class BlastOnly : IExplosiveItem
+        public sealed class BlastOnly : Il2CppSystem.Object, IExplosiveItem
         {
             private readonly ThrowWeap _item;
             private readonly float _scale;
 
-            public BlastOnly(ThrowWeap item, float scale)
+            public BlastOnly(System.IntPtr pointer) : base(pointer)
             {
+            }
+
+            public BlastOnly(ThrowWeap item, float scale) : base(ClassInjector.DerivedConstructorPointer<BlastOnly>())
+            {
+                ClassInjector.DerivedConstructorBody(this);
                 _item = item;
                 _scale = scale;
             }

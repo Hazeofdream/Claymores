@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Claymores.Server</RootNamespace>
     <AssemblyName>Claymores</AssemblyName>
-    <Version>1.0.6</Version>
+    <Version>1.0.7</Version>
     <OutputType>Library</OutputType>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
@@ -17,7 +17,7 @@
     <DistModDir>$(DistDir)SPT_Runtime\user\mods\$(ModFolderName)\</DistModDir>
 
     <!-- Set -p:DeployToGame=true to also copy into a local install. -->
-    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 4.1.6</SPTPath>
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 5</SPTPath>
     <DeployToGame Condition="'$(DeployToGame)' == ''">false</DeployToGame>
       <!-- Always AnyCPU: the SPT server and the game are 64-bit, and an x86 solution platform must not leak in. -->
     <Platforms>AnyCPU</Platforms>
@@ -26,9 +26,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="SPTushonka.Common" Version="4.1.7" />
-    <PackageReference Include="SPTushonka.DI" Version="4.1.7" />
-    <PackageReference Include="SPTushonka.Server.Core" Version="4.1.7" />
+    <PackageReference Include="SPTushonka.Common" Version="5.0.0" />
+    <PackageReference Include="SPTushonka.DI" Version="5.0.0" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="5.0.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -39,9 +39,9 @@
 
   <Target Name="StageMod" AfterTargets="Build">
     <RemoveDir Directories="$(DistDir)SPT_Runtime" />
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DistModDir)" />
-    <Copy SourceFiles="@(ModContent)" DestinationFolder="$(DistModDir)" />
-    <Copy SourceFiles="@(ModBundles)" DestinationFiles="@(ModBundles->'$(DistModDir)bundles\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SkipUnchangedFiles="true" SourceFiles="$(TargetPath)" DestinationFolder="$(DistModDir)" />
+    <Copy SkipUnchangedFiles="true" SourceFiles="@(ModContent)" DestinationFolder="$(DistModDir)" />
+    <Copy SkipUnchangedFiles="true" SourceFiles="@(ModBundles)" DestinationFiles="@(ModBundles->'$(DistModDir)bundles\%(RecursiveDir)%(Filename)%(Extension)')" />
     <Message Importance="high" Text="Staged $(DistModDir)" />
   </Target>
 
@@ -49,7 +49,7 @@
     <ItemGroup>
       <_Staged Include="$(DistModDir)**\*" />
     </ItemGroup>
-    <Copy SourceFiles="@(_Staged)" DestinationFiles="@(_Staged->'$(SPTPath)\SPT_Runtime\user\mods\$(ModFolderName)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SkipUnchangedFiles="true" SourceFiles="@(_Staged)" DestinationFiles="@(_Staged->'$(SPTPath)\SPT_Runtime\user\mods\$(ModFolderName)\%(RecursiveDir)%(Filename)%(Extension)')" />
     <Message Importance="high" Text="Deployed to $(SPTPath)\SPT_Runtime\user\mods\$(ModFolderName)" />
   </Target>
 

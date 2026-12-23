@@ -1,8 +1,10 @@
 using System;
+using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.Ballistics;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace Claymores.Client.Patches
 {
@@ -28,7 +30,7 @@ namespace Claymores.Client.Patches
         // Fika's own-player hit for landmines: armor, damage and reactions, applied here and synced from here.
         private static SimulatedShot _simulatedApplyShot;
 
-        public static void Apply(Harmony harmony)
+        public static void Apply()
         {
             Type fikaPlayer = AccessTools.TypeByName("Fika.Core.Main.Players.FikaPlayer");
             if (fikaPlayer == null)
@@ -44,19 +46,18 @@ namespace Claymores.Client.Patches
                 return;
             }
 
-            var invoker = MethodInvoker.GetHandler(simulated);
+            var invoker = HarmonyLib.MethodInvoker.GetHandler(simulated);
             _simulatedApplyShot = (player, info, part, collider, plate) =>
                 (PlayerHitInfo)invoker(player, new object[] { info, part, collider, plate });
 
-            var prefix = new HarmonyMethod(typeof(ShrapnelDamagePatches), nameof(ApplyHitPrefix));
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(BodyPartCollider), nameof(BodyPartCollider.ApplyHit)), prefix: prefix);
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(ArmorPlateCollider), nameof(ArmorPlateCollider.ApplyHit)), prefix: prefix);
+            Patching.Enable(new ApplyHitPrefixPatch(AccessTools.DeclaredMethod(typeof(BodyPartCollider), nameof(BodyPartCollider.ApplyHit))));
+            Patching.Enable(new ApplyHitPrefixPatch(AccessTools.DeclaredMethod(typeof(ArmorPlateCollider), nameof(ArmorPlateCollider.ApplyHit))));
         }
 
         private static bool InFikaRaid()
         {
             if (!Singleton<GameWorld>.Instantiated) return false;
-            string world = Singleton<GameWorld>.Instance.GetType().Name;
+            string world = Singleton<GameWorld>.Instance.TypeName();
             return world == "FikaHostGameWorld" || world == "FikaClientGameWorld";
         }
 
@@ -68,51 +69,57 @@ namespace Claymores.Client.Patches
         {
             if (player == null) return false;
             if (_simulatedApplyShot == null || !InFikaRaid()) return true;
-            return player.IsYourPlayer || (player.IsAI && player.GetType().Name == "FikaBot");
+            return player.IsYourPlayer || (player.IsAI && player.TypeName() == "FikaBot");
         }
 
-        private static bool ApplyHitPrefix(BodyPartCollider __instance, DamageInfo damageInfo, ShotId shotID, ref PlayerHitInfo __result)
+        private sealed class ApplyHitPrefixPatch : TargetPatch
         {
-            if (_simulatedApplyShot == null || !ClaymoreIds.IsClaymore(damageInfo.Weapon) || !InFikaRaid())
-            {
-                return true;
-            }
+            public ApplyHitPrefixPatch(MethodBase target) : base(target) { }
 
-            Player victim = __instance.playerBridge?.iPlayer as Player;
-            if (victim == null || !damageInfo.IsForwardHit)
+            [PatchPrefix]
+            private static bool ApplyHitPrefix(BodyPartCollider __instance, DamageInfo damageInfo, ShotId shotID, ref PlayerHitInfo __result)
             {
-                return true;
-            }
-
-            try
-            {
-                EArmorPlateCollider plate = __instance is ArmorPlateCollider plateCollider ? plateCollider.ArmorPlateColliderType : 0;
-                if (!AppliesDamageTo(victim))
+                if (_simulatedApplyShot == null || !ClaymoreIds.IsClaymore(damageInfo.Weapon) || !InFikaRaid())
                 {
-                    // Another game applies this hit to its own player: only react here.
-                    victim.ShotReactions(damageInfo, __instance.BodyPartType);
-                    __result = new PlayerHitInfo
+                    return true;
+                }
+
+                Player victim = __instance.playerBridge?.iPlayer.As<Player>();
+                if (victim == null || !damageInfo.IsForwardHit)
+                {
+                    return true;
+                }
+
+                try
+                {
+                    EArmorPlateCollider plate = __instance.As<ArmorPlateCollider>() is { } plateCollider ? plateCollider.ArmorPlateColliderType : 0;
+                    if (!AppliesDamageTo(victim))
                     {
-                        PoV = EPointOfView.ThirdPerson,
-                        Penetrated = damageInfo.Penetrated,
-                        Material = MaterialType.Body
-                    };
+                        // Another game applies this hit to its own player: only react here.
+                        victim.ShotReactions(damageInfo, __instance.BodyPartType);
+                        __result = new PlayerHitInfo
+                        {
+                            PoV = EPointOfView.ThirdPerson,
+                            Penetrated = damageInfo.Penetrated,
+                            Material = MaterialType.Body
+                        };
+                    }
+                    else if (victim.IsYourPlayer)
+                    {
+                        __result = _simulatedApplyShot(victim, damageInfo, __instance.BodyPartType, __instance.BodyPartColliderType, plate);
+                    }
+                    else
+                    {
+                        // A bot on the host: its own hit applies the damage directly.
+                        __result = victim.ApplyShot(damageInfo, __instance.BodyPartType, __instance.BodyPartColliderType, plate, shotID);
+                    }
+                    return false;
                 }
-                else if (victim.IsYourPlayer)
+                catch (Exception ex)
                 {
-                    __result = _simulatedApplyShot(victim, damageInfo, __instance.BodyPartType, __instance.BodyPartColliderType, plate);
+                    Plugin.Log.LogError("Claymore shrapnel hit failed, falling back to Fika's: " + ex);
+                    return true;
                 }
-                else
-                {
-                    // A bot on the host: its own hit applies the damage directly.
-                    __result = victim.ApplyShot(damageInfo, __instance.BodyPartType, __instance.BodyPartColliderType, plate, shotID);
-                }
-                return false;
-            }
-            catch (Exception ex)
-            {
-                Plugin.Log.LogError("Claymore shrapnel hit failed, falling back to Fika's: " + ex);
-                return true;
             }
         }
     }
